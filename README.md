@@ -95,9 +95,11 @@ findings from a failed Buck2 command. Use `check.bxl:fmt` or
 
 Add a record at `modules/<name>/<version>/metadata.json`. Use a new
 version when changing a published package. The `source` object accepts
-either a local Git repository name, full commit and subdirectory, or
+either a local Git repository name and full commit, or
 an existing archive with `url`, `sha256` and optional `strip_prefix`.
-The selected directory must be a Buck2 cell root. Published metadata
+For a Git source, omit `path` or set it to `"."` to publish the repository
+root. Use a relative subdirectory such as `"rules"` to publish only that
+tree. The selected directory must be a Buck2 cell root. Published metadata
 supplies direct dependencies, platform bindings and any root-only role.
 
 The publisher packages the resolver from [bootstrap.json](bootstrap.json)
