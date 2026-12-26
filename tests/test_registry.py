@@ -1,0 +1,220 @@
+"""Publish into temporary storage and consume a snapshot over loopback."""
+
+import functools
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import threading
+import unittest
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from tools.publish import ROOT, config, load, publish
+
+
+class Registry(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.work = Path(work.name)
+        self.dist = self.work / "dist"
+        self.sources = Path(os.environ.get("BUCKMOD_SOURCES", ROOT.parent)).resolve()
+        self.origin = "http://127.0.0.1:8137"
+
+    def publish(self, root=ROOT):
+        return publish(root, self.sources, self.dist, self.origin)
+
+    def index(self, pins):
+        path = self.dist / urlsplit(pins["registry"]["url"]).path.lstrip("/")
+        self.assertEqual(
+            hashlib.sha256(path.read_bytes()).hexdigest(), pins["registry"]["sha256"]
+        )
+        with tarfile.open(path) as archive:
+            self.assertEqual(archive.getnames(), ["index.json"])
+            return json.load(archive.extractfile("index.json"))
+
+    def test_snapshot(self):
+        first = self.publish()
+        index = self.index(first)
+        self.assertEqual(load(self.dist / "latest.json"), first)
+        self.assertEqual(index["rules_cpp_toolchain@1"]["toolchain"], "cxx")
+        self.assertTrue(index["cpp_devtools@1"]["dev_only"])
+        self.assertIn("clang@23.1.8-1", index)
+        for name in ["rules_cppm@0.8.0", "rules_cpp_toolchain@1", "cpp_devtools@1"]:
+            entry = index[name]
+            self.assertNotIn("source", entry)
+            filename = self.dist / urlsplit(entry["url"]).path.lstrip("/")
+            self.assertEqual(
+                hashlib.sha256(filename.read_bytes()).hexdigest(), entry["sha256"]
+            )
+        self.assertEqual(self.publish(), first)
+
+        alternate = self.work / "alternate"
+        shutil.copytree(ROOT / "modules", alternate / "modules")
+        shutil.copyfile(ROOT / "bootstrap.json", alternate / "bootstrap.json")
+        release = alternate / "modules/extra/1/metadata.json"
+        release.parent.mkdir(parents=True)
+        pin = {"url": "https://example.org/extra.tar.gz", "sha256": "a" * 64}
+        release.write_text(json.dumps({"source": pin}))
+        second = self.publish(alternate)
+        self.assertNotEqual(first["registry"], second["registry"])
+        self.assertEqual(self.index(second)["extra@1"], pin)
+        self.assertEqual(self.index(first), index)
+        for dep in ("missing", "cpp_devtools", "rules_cpp_toolchain"):
+            release.write_text(json.dumps({"source": pin, "deps": {dep: "1"}}))
+            with self.assertRaisesRegex(ValueError, dep):
+                self.publish(alternate)
+            self.assertEqual(load(self.dist / "latest.json"), second)
+
+    def test_archive_integrity(self):
+        pins = self.publish()
+        path = self.dist / urlsplit(pins["registry"]["url"]).path.lstrip("/")
+        path.write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "corrupt immutable archive"):
+            self.publish()
+
+    def serve(self):
+        requests = []
+
+        class Handler(SimpleHTTPRequestHandler):
+            def do_GET(self):
+                requests.append(self.path)
+                super().do_GET()
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), functools.partial(Handler, directory=self.dist)
+        )
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.origin = f"http://127.0.0.1:{server.server_port}"
+        return server, requests
+
+    def buck(self, *args):
+        result = subprocess.run(
+            ["./buck2", *args],
+            cwd=self.project,
+            env={**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"},
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=1800 if os.getenv("BUCKMOD_TEST_R2") else 120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def bxl(self, name, *args, mode=None):
+        flags = ["-m", mode] if mode else []
+        return json.loads(
+            self.buck(
+                "bxl",
+                "cpp_devtools//" + name,
+                *flags,
+                "--",
+                "--target",
+                "root//app:app",
+                *args,
+            )
+        )
+
+    def test_workspace(self):
+        server, requests = self.serve()
+        pins = self.publish()
+        index = self.index(pins)
+        self.project = self.work / "demo"
+        shutil.copytree(ROOT / "examples/cpp", self.project)
+        if os.getenv("BUCKMOD_TEST_R2"):
+            self.assertFalse(
+                os.getenv("BUCKMOD_TEST_GCC"),
+                "GCC needs the host toolchain registration",
+            )
+            shutil.copyfile(ROOT / "examples/clangup.bzl", self.project / "MODULE.bzl")
+        configs = self.project / ".buckconfig.d"
+        configs.mkdir()
+        (configs / "registry").write_text(config(pins))
+        self.addCleanup(self.buck, "kill")
+        lock = self.buck("bxl", "buckmod//mod.bxl:resolve")
+        (configs / "modules.lock").write_text(lock)
+        self.buck("bxl", "buckmod//mod.bxl:check")
+        self.assertIn("toolchains = prelude,root,rules_cpp_toolchain", lock)
+        self.assertIn("cpp_devtools = prelude,rules_cppm,toolchains", lock)
+        self.assertCountEqual(
+            requests, [urlsplit(pin["url"]).path for pin in pins.values()]
+        )
+        # Start from a fresh checkout with only the pinned configuration.
+        self.buck("kill")
+        checkout = self.work / "checkout"
+        shutil.copytree(
+            self.project, checkout, ignore=shutil.ignore_patterns("buck-out")
+        )
+        self.project = checkout
+        requests.clear()
+        self.buck("run", "//app:app")
+        self.buck("run", "//app:app", "-m", "release")
+        self.assertCountEqual(
+            requests,
+            [
+                urlsplit(index[key]["url"]).path
+                for key in ("rules_cppm@0.8.0", "rules_cpp_toolchain@1")
+            ],
+        )
+        requests.clear()
+        release = self.bxl("explain.bxl:explain", mode="release")
+        self.assertEqual(release["settings"]["compilation_mode"], "opt")
+        self.assertEqual(release["runtime"]["compiler"], "clang")
+        self.assertEqual(requests, [urlsplit(index["cpp_devtools@1"]["url"]).path])
+        server.shutdown()
+
+        # All remaining queries use the cached rule cells.
+        self.assertEqual(self.bxl("syntax.bxl:check", "--deps", "true"), [])
+        result = self.bxl("check.bxl:all", "--deps", "true")
+        self.assertEqual(len(result), 2)
+        for file in result.values():
+            report = load(self.project / file)["data"]
+            self.assertEqual(report["status"], "success", report["message"])
+        impact = load(self.project / self.bxl("ide.bxl:impact")["path"])["units"]
+        self.assertEqual(impact["root//app:app"]["main.cc"]["imports"], ["math"])
+        database = load(self.project / self.bxl("ide.bxl:compdb")["path"])
+        self.assertEqual(
+            {Path(row["file"]).name for row in database},
+            {"main.cc", "math.cppm", "square.cc"},
+        )
+        if os.getenv("BUCKMOD_TEST_R2"):
+            self.assertIn("cxx_compiler", str(database))
+        unit = load(
+            self.project / self.bxl("ide.bxl:prepare", "--file", "main.cc")["path"]
+        )
+        self.assertEqual([Path(row["file"]).name for row in unit], ["main.cc"])
+
+        if os.getenv("BUCKMOD_TEST_GCC"):
+            (self.project / ".buckconfig.local").write_text(
+                "[rules_cppm]\ncompiler = gcc\n"
+            )
+            self.buck("run", "//app:app", "-m", "release")
+            release = self.bxl("explain.bxl:explain", mode="release")
+            self.assertEqual(release["runtime"]["compiler"], "gcc")
+            gcc_db = load(self.project / self.bxl("ide.bxl:compdb")["path"])
+            self.assertIn("g++", gcc_db[0]["arguments"][0])
+            (self.project / ".buckconfig.local").unlink()
+
+        # Check report contents independently of the BXL command's exit status.
+        (self.project / "app/main.cc").write_text(
+            "import math;\nint main(){return square(-7)!=49;}\n"
+        )
+        reports = self.bxl("check.bxl:fmt")
+        self.assertEqual(len(reports), 1)
+        report = load(self.project / next(iter(reports.values())))["data"]
+        self.assertEqual(report["status"], "failure")
+        self.assertIn("needs formatting", report["message"])
+
+
+if __name__ == "__main__":
+    unittest.main()

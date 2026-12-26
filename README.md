@@ -1,0 +1,128 @@
+# Buckmod registry
+
+This repository publishes a static package index and the source archives
+it references. A workspace pins the resolver and registry snapshot in Buck2
+configuration. Buckmod resolves the selected packages into a lock. Buck2
+fetches each cell on first use.
+
+| Package | Workspace declaration | Source |
+| --- | --- | --- |
+| [rules_cppm](modules/rules_cppm/0.8.0/metadata.json) | Direct dependency | The `rules/` tree at v0.8.0 |
+| [rules_cpp_toolchain](modules/rules_cpp_toolchain/1/metadata.json) | Root registration for `cxx` | Tine's C++ toolchain rules |
+| [cpp_devtools](modules/cpp_devtools/1/metadata.json) | Root development dependency | Tine's BXL scripts and check driver |
+| [clang](artifacts/clang-23.1.8-1.json) | Optional compiler input | Official clangup release on R2 |
+
+The two rule consumers share the same `rules_cppm` providers. The application
+owns the `toolchains` cell, configuration defaults and compiler selection.
+The example invokes Buck2 directly. Consumers need neither the Tine binary
+nor the publisher's Git checkouts.
+
+## Publish locally
+
+Use Python 3.11 or newer and Git. The publisher reads pinned commits from
+sibling checkouts named `buckmod`, `rules_cppm` and `tine`. Use `--sources`
+to point at a different parent directory. Commits must exist locally.
+Uncommitted edits in those checkouts do not affect the archives.
+
+From this repository, create a fresh consumer and start a loopback server.
+
+```sh
+mkdir -p .work
+cp -R examples/cpp .work/demo
+mkdir -p .work/demo/.buckconfig.d
+python3 tools/publish.py > .work/demo/.buckconfig.d/registry
+python3 -m http.server 8137 --bind 127.0.0.1 --directory dist
+```
+
+The default public URL is `http://127.0.0.1:8137`. Set `--base-url` when
+serving the output from a different location. Use `--output` to change the
+output directory. Serve only that directory.
+
+## Resolve and build
+
+In another terminal, use the [example](examples/cpp/MODULE.bzl) with
+DotSlash, Python and a local Clang installation with libc++, LLD,
+clang-scan-deps, clang-format and clang-tidy. The launcher pins a Buck2
+build supporting strict mappings and HTTP archive cells.
+
+```sh
+cd .work/demo
+./buck2 bxl buckmod//mod.bxl:resolve > modules.lock.tmp &&
+    mv modules.lock.tmp .buckconfig.d/modules.lock
+./buck2 bxl buckmod//mod.bxl:check
+./buck2 bxl buckmod//mod.bxl:graph
+./buck2 run //app:app
+./buck2 run //app:app -m release
+```
+
+Keep the bootstrap pins and the lock with the project. A fresh checkout
+can build directly from the lock. Run `:check` in CI to catch stale settings.
+After changing the manifest or bootstrap pins, regenerate the lock before
+building. Use a shared base URL for projects checked out on other machines.
+
+On Linux x86-64, copy [the clangup declaration](examples/clangup.bzl)
+over `.work/demo/MODULE.bzl` and resolve again to use a pinned Clang
+from R2. The example still uses host libraries. With the original
+host registration, setting `[rules_cppm] compiler = gcc` in
+`.buckconfig.local` selects the installed GCC toolchain.
+
+## Run developer tools
+
+Use explicit `root//` labels to identify the consumer's targets from
+another cell. The following commands run in the consumer directory.
+
+```sh
+./buck2 bxl cpp_devtools//explain.bxl:explain -m release -- --target root//app:app
+./buck2 bxl cpp_devtools//ide.bxl:impact -- --target root//app:app
+./buck2 bxl cpp_devtools//ide.bxl:compdb -- --target root//app:app
+./buck2 bxl cpp_devtools//ide.bxl:prepare -- --target root//app:app --file main.cc
+./buck2 bxl cpp_devtools//syntax.bxl:check -- --target root//app:app --deps true
+./buck2 bxl cpp_devtools//check.bxl:all -- --target root//app:app --deps true
+```
+
+The IDE queries return JSON with a `path` to a materialized result.
+The syntax check returns a list of failed targets. An empty list means
+success. The combined Clang check returns one report path per target.
+Inspect each report's `data.status` and `data.message` to distinguish
+findings from a failed Buck2 command. Use `check.bxl:fmt` or
+`check.bxl:lint` for an individual report.
+
+## Maintain the index
+
+Add a record at `modules/<name>/<version>/metadata.json`. Use a new
+version when changing a published package. The `source` object accepts
+either a local Git repository name, full commit and subdirectory, or
+an existing archive with `url`, `sha256` and optional `strip_prefix`.
+The selected directory must be a Buck2 cell root. Published metadata
+supplies direct dependencies, platform bindings and any root-only role.
+
+The publisher packages the resolver from [bootstrap.json](bootstrap.json)
+separately. Each compressed archive is named by its SHA-256 digest.
+A snapshot contains only `index.json`. Its keys are exact
+`name@version` strings. It stores the archive location and digest
+alongside the published dependency metadata. The publisher updates
+`dist/latest.json` last with the two bootstrap pins. Previous snapshots
+remain available while their archives are retained.
+
+To add a compiler release, use the publisher in the Buckmod checkout.
+
+```sh
+python3 ../buckmod/tools/clangup_index.py clang@23.1.8-1 > artifacts/clang-23.1.8-1.json
+```
+
+Commit reviewed metadata. The compiler payload stays on the origin.
+A normal build reads the pinned URLs and never consults `latest.json`.
+
+## Test
+
+```sh
+python3 -m unittest discover -v -s tests
+BUCKMOD_TEST_GCC=1 python3 -m unittest discover -v -s tests
+BUCKMOD_TEST_R2=1 python3 -m unittest discover -v -s tests
+```
+
+Use `BUCKMOD_SOURCES` to override the parent of the Git checkouts.
+The tests start a temporary loopback server, record archive requests and
+repeat queries with the server stopped. The GCC option tests a compiler
+switch with the existing lock. The R2 option downloads the pinned Linux
+x86-64 compiler and checks the compilation database for its path.

@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Publish immutable Buckmod cells and print the workspace bootstrap pins."""
+
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def encode(value):
+    return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
+
+
+def unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate registry key {key}")
+        result[key] = value
+    return result
+
+
+def load(path):
+    return json.loads(path.read_bytes(), object_pairs_hook=unique)
+
+
+def token(value):
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.+-]*", value):
+        raise ValueError(f"invalid name or version {value!r}")
+    return value
+
+
+def checkout(sources, source, *, bootstrap=False):
+    """Read only committed files. A dirty checkout must not change a release."""
+    if source.keys() != (
+        {"repo", "commit"} if bootstrap else {"repo", "commit", "path"}
+    ):
+        raise ValueError(f"unexpected Git source fields {sorted(source)}")
+    repo = sources / token(source["repo"])
+    commit = source["commit"]
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+        raise ValueError(f"expected a full commit for {repo.name}")
+    if bootstrap:
+        tree = commit
+        paths = ["defs.bzl", "extensions", "internal", "mod.bxl"]
+    else:
+        path = source["path"]
+        for part in path.split("/"):
+            token(part)
+        tree = f"{commit}:{path}"
+        paths = []
+    raw = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            repo,
+            "-c",
+            "tar.umask=0022",
+            "archive",
+            "--format=tar",
+            tree,
+            "--",
+            *paths,
+        ]
+    )
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+        for entry in archive:
+            if entry.isdir():
+                continue
+            if not entry.isfile():
+                raise ValueError(f"unsupported entry in {repo.name}: {entry.name}")
+            files[entry.name] = (
+                archive.extractfile(entry).read(),
+                entry.mode & 0o111 != 0,
+            )
+    if not files:
+        raise ValueError(f"empty release {repo.name} {tree}")
+    return files
+
+
+def pack(files):
+    """Normalize timestamps, permissions and ordering for reproducible pins."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, (data, executable) in sorted(files.items()):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o755 if executable else 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return gzip.compress(buf.getvalue(), compresslevel=9, mtime=0)
+
+
+def publish_file(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as stage:
+        tmp = Path(stage) / path.name
+        tmp.write_bytes(data)
+        tmp.chmod(0o644)
+        os.replace(tmp, path)
+
+
+def validate_pin(pin):
+    url = pin["url"]
+    if (
+        not re.fullmatch(r"https?://[A-Za-z0-9._:/+~%@-]+", url)
+        or not urlsplit(url).hostname
+        or urlsplit(url).username is not None
+        or not re.fullmatch("[0-9a-f]{64}", pin["sha256"])
+    ):
+        raise ValueError(f"invalid URL or SHA-256 for {url}")
+    if "strip_prefix" in pin:
+        for part in pin["strip_prefix"].split("/"):
+            token(part)
+
+
+def publish(root, sources, output, base_url):
+    base_url = base_url.rstrip("/")
+    url = urlsplit(base_url)
+    if (
+        url.scheme not in ("http", "https")
+        or not url.hostname
+        or not re.fullmatch(r"[A-Za-z0-9._:/+~-]+", base_url)
+    ):
+        raise ValueError("expected a plain HTTP(S) base URL")
+
+    def archive(prefix, files):
+        data = pack(files)
+        sha = hashlib.sha256(data).hexdigest()
+        key = f"{prefix}/{sha}.tar.gz"
+        path = output / key
+        if path.exists():
+            if path.read_bytes() != data:
+                raise ValueError(f"corrupt immutable archive {path}")
+        else:
+            publish_file(path, data)
+        return {"url": f"{base_url}/{key}", "sha256": sha}
+
+    index = {}
+    for path in sorted((root / "modules").glob("*/*/metadata.json")):
+        name = token(path.parent.parent.name)
+        version = token(path.parent.name)
+        entry = load(path)
+        source = entry.pop("source")
+        if not entry.keys() <= {
+            "deps",
+            "dev_deps",
+            "dev_only",
+            "platform",
+            "toolchain",
+            "rename",
+            "tags",
+            "use_repo",
+        }:
+            raise ValueError(f"unexpected module fields in {path}")
+        if "url" in source:
+            if source.keys() - {"url", "sha256", "strip_prefix"}:
+                raise ValueError(f"unexpected archive source fields in {path}")
+            validate_pin(source)
+            pin = source
+        else:
+            pin = archive(f"modules/{name}", checkout(sources, source))
+        index[f"{name}@{version}"] = entry | pin
+    for path in sorted((root / "artifacts").glob("*.json")):
+        for key, entry in load(path).items():
+            if key in index or not entry.get("artifacts"):
+                raise ValueError(f"duplicate or invalid artifact release {key}")
+            for pin in entry["artifacts"].values():
+                validate_pin(pin)
+            index[key] = entry
+    for owner, entry in index.items():
+        for name, version in entry.get("deps", {}).items():
+            key = f"{name}@{version}"
+            if key not in index:
+                raise ValueError(f"{owner} requires missing {key}")
+            dep = index[key]
+            if dep.get("toolchain") or dep.get("dev_only") or "artifacts" in dep:
+                raise ValueError(f"{owner} cannot import {key} as a dependency")
+    resolver = checkout(sources, load(root / "bootstrap.json"), bootstrap=True)
+    pins = {
+        "buckmod": archive("bootstrap/buckmod", resolver),
+        "registry": archive("snapshots", {"index.json": (encode(index), False)}),
+    }
+    # Update discovery only after all referenced archives are available.
+    publish_file(output / "latest.json", encode(pins))
+    return pins
+
+
+def config(pins):
+    return (
+        "\n\n".join(
+            f"[external_cell_{name}]\nurl = {pin['url']}\nsha256 = {pin['sha256']}"
+            for name, pin in pins.items()
+        )
+        + "\n"
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--sources",
+        type=Path,
+        default=ROOT.parent,
+        help="parent of the local source repositories",
+    )
+    parser.add_argument("--output", type=Path, default=ROOT / "dist")
+    parser.add_argument(
+        "--base-url",
+        default="http://127.0.0.1:8137",
+        help="public URL of the output directory",
+    )
+    args = parser.parse_args()
+    try:
+        pins = publish(ROOT, args.sources, args.output, args.base_url)
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.CalledProcessError,
+    ) as exc:
+        parser.error(str(exc))
+    print(config(pins), end="")
+
+
+if __name__ == "__main__":
+    main()

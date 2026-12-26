@@ -1,0 +1,3 @@
+load("@toolchains//:workspace.bzl", "cpp_toolchains")
+
+cpp_toolchains()

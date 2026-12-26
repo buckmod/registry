@@ -1,0 +1,3 @@
+load("@toolchains//:config.bzl", "cpp_config")
+
+cpp_config(defaults = ["debug"])

@@ -1,0 +1,30 @@
+{
+  "clang@23.1.8-1": {
+    "artifacts": {
+      "aarch64-unknown-linux-gnu": {
+        "sdk": {
+          "driver": "clang",
+          "role": "compiler"
+        },
+        "sha256": "a1c244b55eaf3a4c3bb23e24d9449e4a939553fbff231fb90d2c9485a16feb79",
+        "url": "https://dl.clangup.dev/releases/clang/23.1.8-1/targets/aarch64-unknown-linux-gnu/component.tar.zst"
+      },
+      "arm64-apple-darwin": {
+        "sdk": {
+          "driver": "clang",
+          "role": "compiler"
+        },
+        "sha256": "0e0c4e3d61f4ff451973d5faa881a09a8f37276597d62a2253b89019778d04df",
+        "url": "https://dl.clangup.dev/releases/clang/23.1.8-1/targets/arm64-apple-darwin/component.tar.zst"
+      },
+      "x86_64-unknown-linux-gnu": {
+        "sdk": {
+          "driver": "clang",
+          "role": "compiler"
+        },
+        "sha256": "1b695fe0f249c996fe15325f2dfbc7346fa830131b79b8c3230f9a05cc38efd1",
+        "url": "https://dl.clangup.dev/releases/clang/23.1.8-1/targets/x86_64-unknown-linux-gnu/component.tar.zst"
+      }
+    }
+  }
+}

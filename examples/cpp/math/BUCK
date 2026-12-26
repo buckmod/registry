@@ -1,0 +1,7 @@
+load("@rules_cppm//:defs.bzl", "cxx_module")
+
+cxx_module(
+    name = "math",
+    srcs = ["math.cppm", "square.cc"],
+    visibility = ["PUBLIC"],
+)
