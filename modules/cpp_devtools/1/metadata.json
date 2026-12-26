@@ -1,8 +1,8 @@
 {
   "source": {
-    "repo": "tine",
-    "commit": "50dccb5fdbaf78f1b396bb76253db85eb0a55843",
-    "path": "internal/bucktools/bxl"
+    "repo": "cpp_devtools",
+    "commit": "5a2deeccf8477b6a5f07840f352c9384a92955ab",
+    "path": "bxl"
   },
   "dev_only": true,
   "deps": {"rules_cppm": "0.8.0"},

@@ -7,21 +7,22 @@ fetches each cell on first use.
 
 | Package | Workspace declaration | Source |
 | --- | --- | --- |
-| [rules_cppm](modules/rules_cppm/0.8.0/metadata.json) | Direct dependency | The `rules/` tree at v0.8.0 |
-| [rules_cpp_toolchain](modules/rules_cpp_toolchain/1/metadata.json) | Root registration for `cxx` | Tine's C++ toolchain rules |
-| [cpp_devtools](modules/cpp_devtools/1/metadata.json) | Root development dependency | Tine's BXL scripts and check driver |
+| [rules_cppm](modules/rules_cppm/0.8.0/metadata.json) | Direct dependency | `rules_cppm/rules/` at v0.8.0 |
+| [rules_cpp_toolchain](modules/rules_cpp_toolchain/1/metadata.json) | Root registration for `cxx` | `rules_cpp_toolchain/rules/` |
+| [cpp_devtools](modules/cpp_devtools/1/metadata.json) | Root development dependency | `cpp_devtools/bxl/` |
 | [clang](artifacts/clang-23.1.8-1.json) | Optional compiler input | Official clangup release on R2 |
 
 The two rule consumers share the same `rules_cppm` providers. The application
 owns the `toolchains` cell, configuration defaults and compiler selection.
-The example invokes Buck2 directly. Consumers need neither the Tine binary
-nor the publisher's Git checkouts.
+Consumers use the project launcher and the committed lock. Only the
+publisher needs local Git checkouts of the package sources.
 
 ## Publish locally
 
 Use Python 3.11 or newer and Git. The publisher reads pinned commits from
-sibling checkouts named `buckmod`, `rules_cppm` and `tine`. Use `--sources`
-to point at a different parent directory. Commits must exist locally.
+sibling checkouts of `buckmod`, `rules_cppm`, `rules_cpp_toolchain` and
+`cpp_devtools`. Use `--sources` to point at a different parent directory.
+Each package record pins a commit in its own repository.
 Uncommitted edits in those checkouts do not affect the archives.
 
 From this repository, create a fresh consumer and start a loopback server.

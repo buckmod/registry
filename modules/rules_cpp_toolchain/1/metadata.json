@@ -1,8 +1,8 @@
 {
   "source": {
-    "repo": "tine",
-    "commit": "50dccb5fdbaf78f1b396bb76253db85eb0a55843",
-    "path": "starter/common/buck/rules_cpp_toolchain"
+    "repo": "rules_cpp_toolchain",
+    "commit": "8446abf6b22628323f542430e9003c8e20ede2e9",
+    "path": "rules"
   },
   "toolchain": "cxx",
   "deps": {"rules_cppm": "0.8.0"},
