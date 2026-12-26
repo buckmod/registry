@@ -143,12 +143,19 @@ class Registry(unittest.TestCase):
         self.addCleanup(self.buck, "kill")
         lock = self.buck("bxl", "buckmod//mod.bxl:resolve")
         (configs / "modules.lock").write_text(lock)
-        self.buck("bxl", "buckmod//mod.bxl:check")
         self.assertIn("toolchains = prelude,root,rules_cpp_toolchain", lock)
         self.assertIn("cpp_devtools = prelude,rules_cppm,toolchains", lock)
         self.assertCountEqual(
             requests, [urlsplit(pin["url"]).path for pin in pins.values()]
         )
+        # The execution platform can load the rule cells through the root PACKAGE.
+        rules = {
+            urlsplit(index[key]["url"]).path
+            for key in ("rules_cppm@0.8.0", "rules_cpp_toolchain@1")
+        }
+        requests.clear()
+        self.buck("bxl", "buckmod//mod.bxl:check")
+        self.assertLessEqual(set(requests), rules)
         # Start from a fresh checkout with only the pinned configuration.
         self.buck("kill")
         checkout = self.work / "checkout"
@@ -159,13 +166,7 @@ class Registry(unittest.TestCase):
         requests.clear()
         self.buck("run", "//app:app")
         self.buck("run", "//app:app", "-m", "release")
-        self.assertCountEqual(
-            requests,
-            [
-                urlsplit(index[key]["url"]).path
-                for key in ("rules_cppm@0.8.0", "rules_cpp_toolchain@1")
-            ],
-        )
+        self.assertCountEqual(requests, rules)
         requests.clear()
         release = self.bxl("explain.bxl:explain", mode="release")
         self.assertEqual(release["settings"]["compilation_mode"], "opt")

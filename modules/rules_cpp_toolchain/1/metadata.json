@@ -1,7 +1,7 @@
 {
   "source": {
     "repo": "rules_cpp_toolchain",
-    "commit": "8446abf6b22628323f542430e9003c8e20ede2e9",
+    "commit": "b100f4290a0f59806d153a4a9e22fd60f1d81ae9",
     "path": "rules"
   },
   "toolchain": "cxx",

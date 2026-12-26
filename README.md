@@ -7,7 +7,7 @@ fetches each cell on first use.
 
 | Package | Workspace declaration | Source |
 | --- | --- | --- |
-| [rules_cppm](modules/rules_cppm/0.8.0/metadata.json) | Direct dependency | `rules_cppm/rules/` at v0.8.0 |
+| [rules_cppm](modules/rules_cppm/0.8.0/metadata.json) | Direct dependency | `rules_cppm/rules/` matching v0.8.0 |
 | [rules_cpp_toolchain](modules/rules_cpp_toolchain/1/metadata.json) | Root registration for `cxx` | `rules_cpp_toolchain/rules/` |
 | [cpp_devtools](modules/cpp_devtools/1/metadata.json) | Root development dependency | `cpp_devtools/bxl/` |
 | [clang](artifacts/clang-23.1.8-1.json) | Optional compiler input | Official clangup release on R2 |
@@ -56,10 +56,13 @@ cd .work/demo
 ./buck2 run //app:app -m release
 ```
 
-Keep the bootstrap pins and the lock with the project. A fresh checkout
-can build directly from the lock. Run `:check` in CI to catch stale settings.
-After changing the manifest or bootstrap pins, regenerate the lock before
-building. Use a shared base URL for projects checked out on other machines.
+Keep the bootstrap pins, root [BUCK](examples/cpp/BUCK) and lock with
+the project. The root package lets Buckmod track the lock as a source
+file. A fresh checkout can build directly from the lock. Run `:check` in
+CI to catch stale settings. The execution platform may load rule cells
+through the root `PACKAGE` during verification. After changing the
+manifest or bootstrap pins, replace the entire lock using the commands
+above. Use a shared base URL for projects checked out on other machines.
 
 On Linux x86-64, copy [the clangup declaration](examples/clangup.bzl)
 over `.work/demo/MODULE.bzl` and resolve again to use a pinned Clang
