@@ -17,6 +17,36 @@ owns the `toolchains` cell, configuration defaults and compiler selection.
 Consumers use the project launcher and the committed lock. Only the
 publisher needs local Git checkouts of the package sources.
 
+## Create a project from a shared snapshot
+
+Use a trusted registry and an installed DotSlash. From this checkout,
+set `REGISTRY_URL` to the published base URL ending in `/registry`.
+The following command creates a new directory from [the starter](examples/cpp),
+downloads the matched archives, verifies their digests and resolves the lock.
+
+```sh
+python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
+(cd ../demo && ./buck2 run //app:app)
+```
+
+Record the printed pair digest. For a reviewed release add
+`--pair "$PAIR_SHA256"` to fetch that exact pair. Commit the launcher,
+project files, `.buckconfig.d/registry` and `.buckconfig.d/modules.lock`.
+A fresh checkout builds with `./buck2 run //app:app`. Discovery runs only
+when you explicitly invoke the helper.
+
+Edit `MODULE.bzl` to change dependencies. To select a new snapshot and
+resolve the edited declaration, run the following from the registry checkout.
+
+```sh
+python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL" --update
+```
+
+Updates preserve project files. The helper installs the pins before
+starting Buck2, stages the lock outside `.buckconfig.d` and replaces it
+only after successful resolution. It restores the previous pair and lock
+if the command or lock check fails. Avoid concurrent builds during an update.
+
 ## Publish locally
 
 Use Python 3.11 or newer, Git and DotSlash. The publisher reads pinned commits from
