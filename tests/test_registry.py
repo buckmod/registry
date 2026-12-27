@@ -287,6 +287,22 @@ class Registry(unittest.TestCase):
         self.assertLessEqual(set(requests), rules)
         # Start from a fresh checkout with only the pinned configuration.
         self.buck("kill")
+        candidate = self.work / "candidate"
+        shutil.copytree(ROOT / "modules", candidate / "modules")
+        shutil.copyfile(ROOT / "bootstrap.json", candidate / "bootstrap.json")
+        extra = candidate / "modules/extra/1/metadata.json"
+        extra.parent.mkdir(parents=True)
+        extra.write_text(
+            json.dumps(
+                {
+                    "source": {
+                        "url": "https://example.org/extra.tar.gz",
+                        "sha256": "9" * 64,
+                    }
+                }
+            )
+        )
+        self.assertNotEqual(self.publish(candidate), pins)
         checkout = self.work / "checkout"
         shutil.copytree(
             self.project, checkout, ignore=shutil.ignore_patterns("buck-out")
