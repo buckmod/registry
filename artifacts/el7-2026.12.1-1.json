@@ -1,0 +1,22 @@
+{
+  "el7@2026.12.1-1": {
+    "artifacts": {
+      "x86_64-unknown-linux-gnu": {
+        "sdk": {
+          "abi": {
+            "cpu_isa": "x86-64",
+            "distribution": "centos",
+            "distribution_version": "7.9.2009",
+            "interpreter": "/lib64/ld-linux-x86-64.so.2",
+            "libc": "glibc",
+            "libc_version": "2.17",
+            "linux_uapi": "3.10.0-1160.el7"
+          },
+          "role": "sysroot"
+        },
+        "sha256": "d575f7e255d0ae9e48f7ba9b0cb8fc2ebd9e91a07d0a3236cdd3de2a37d35b39",
+        "url": "https://dl.clangup.dev/releases/el7/2026.12.1-1/targets/x86_64-unknown-linux-gnu/component.tar.zst"
+      }
+    }
+  }
+}

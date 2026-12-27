@@ -66,7 +66,9 @@ class Workspace(unittest.TestCase):
             text=True,
             capture_output=True,
             check=False,
-            timeout=1800 if os.getenv("BUCKMOD_TEST_R2") else 120,
+            timeout=1800
+            if os.getenv("BUCKMOD_TEST_R2") or os.getenv("BUCKMOD_TEST_SDK")
+            else 120,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout

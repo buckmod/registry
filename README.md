@@ -11,6 +11,8 @@ fetches each cell on first use.
 | [rules_cpp_toolchain](modules/rules_cpp_toolchain/1/metadata.json) | Root registration for `cxx` | `rules_cpp_toolchain/rules/` |
 | [cpp_devtools](modules/cpp_devtools/1/metadata.json) | Root development dependency | `cpp_devtools/bxl/` |
 | [clang](artifacts/clang-23.1.8-1.json) | Optional compiler input | Official clangup release on R2 |
+| [libcxx](artifacts/libcxx-23.1.8-2.json) | Target runtime and sources | clangup binaries and matching LLVM sources |
+| [el7](artifacts/el7-2026.12.1-1.json), [el8](artifacts/el8-2026.12.1-1.json), [musl](artifacts/musl-2026.12.1-1.json) | Target sysroot | clangup target headers, libraries and ABI metadata |
 
 The two rule consumers share the same `rules_cppm` providers. The application
 owns the `toolchains` cell, configuration defaults and compiler selection.
@@ -100,6 +102,45 @@ from R2. The example still uses host libraries. With the original
 host registration, setting `[rules_cppm] compiler = gcc` in
 `.buckconfig.local` selects the installed GCC toolchain.
 
+## Build for Linux with a pinned SDK
+
+On a Linux x86-64 glibc host, install the [SDK declaration](examples/linux-sdk.bzl)
+in the local example. It pairs the Clang 23.1.8 compiler with target
+libc++ binaries, matching sources and five sysroots. Resolve once and
+select a profile on each build. Run these commands from the registry
+checkout while the local snapshot is served.
+
+```sh
+cp examples/linux-sdk.bzl .work/demo/MODULE.bzl
+cd .work/demo
+./buck2 bxl buckmod//mod.bxl:resolve > modules.lock.tmp &&
+    mv modules.lock.tmp .buckconfig.d/modules.lock
+./buck2 bxl buckmod//mod.bxl:check
+./buck2 run //app:app
+./buck2 build //app:app -m arm
+```
+
+| Profile | Target | C library baseline | C++ runtime |
+| --- | --- | --- | --- |
+| `host` (default) | x86-64 EL7 | glibc 2.17 | Static |
+| `newer` | x86-64 EL8 | glibc 2.28 | Shared |
+| `custom` | x86-64 EL8 | glibc 2.28 | Static, built from source |
+| `arm` | AArch64 EL8 | glibc 2.28 | Static |
+| `musl` | x86-64 musl | musl 1.2.5 | Static |
+| `arm_musl` | AArch64 musl | musl 1.2.5 | Static |
+
+Linkage here applies to the C++ runtime. Deploy the matching shared
+libraries with `newer`. The `host` and `newer` profiles use the same
+prebuilt runtime because its metadata declares compatibility
+with the two sysroots. Their headers and ABI baselines come from distinct
+sysroots. Put `host` first so it also serves as the default native SDK.
+
+Use `-m custom` to request a source build explicitly. On the default GNU
+profile `-m msan` selects an instrumented runtime built from the locked
+sources and the prebuilt compiler runtime. Source builds require CMake
+and Ninja. See the chosen profile with
+`./buck2 bxl cpp_devtools//explain.bxl:explain -m arm -- --target root//app:app`.
+
 ## Run developer tools
 
 Use explicit `root//` labels to identify the consumer's targets from
@@ -143,10 +184,16 @@ workspace resolves overrides and extension outputs. The publisher updates
 `dist/latest.json` last with the two bootstrap pins. Previous snapshots
 remain available while their archives are retained.
 
-To add a compiler release, use the publisher in the Buckmod checkout.
+Import each release from clangup using the converter in the Buckmod checkout.
+It verifies each target manifest against the release and checks that
+they agree on the archive digest. Buck2 verifies the bytes on download.
 
 ```sh
-python3 ../buckmod/tools/clangup_index.py clang@23.1.8-1 > artifacts/clang-23.1.8-1.json
+for release in clang@23.1.8-1 libcxx@23.1.8-2 el7@2026.12.1-1 el8@2026.12.1-1 musl@2026.12.1-1
+do
+    python3 ../buckmod/tools/clangup_index.py "$release" > record.tmp &&
+        mv record.tmp "artifacts/${release%@*}-${release#*@}.json" || exit 1
+done
 ```
 
 Commit reviewed metadata. The compiler payload stays on the origin.
@@ -158,6 +205,7 @@ A normal build reads the pinned URLs and never consults `latest.json`.
 python3 -m unittest discover -v -s tests
 BUCKMOD_TEST_GCC=1 python3 -m unittest discover -v -s tests
 BUCKMOD_TEST_R2=1 python3 -m unittest discover -v -s tests
+BUCKMOD_TEST_SDK=1 python3 -m unittest discover -s tests -p test_sdk.py -v
 ```
 
 Use `BUCKMOD_SOURCES` to override the parent of the Git checkouts.
@@ -165,6 +213,11 @@ The tests start a temporary loopback server, record archive requests and
 repeat queries with the server stopped. The GCC option tests a compiler
 switch with the existing lock. The R2 option downloads the pinned Linux
 x86-64 compiler and checks the compilation database for its path.
+The SDK option builds an `import std` consumer for all five prebuilt profiles.
+It checks the ELF architecture with GNU `readelf`, verifies that Clang
+finds the selected runtime's `libc++.modules.json` and checks the compilation
+database for its `std.cppm`. The default tests resolve all profiles and
+inspect the action graph locally.
 
 ### Verify a pinned snapshot
 
