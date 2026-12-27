@@ -79,7 +79,7 @@ class SDK(test_registry.Workspace):
         file = self.project / "MODULE.bzl"
         original = file.read_text()
         for old, new, msg in [
-            ("libcxx@23.1.8-2", "libcxx@22.1.8-1", "matching runtime sources"),
+            ("libcxx@23.1.8-1", "libcxx@22.1.8-1", "matching runtime sources"),
             ("el8@2026.12.1-1", "el7@2026.12.1-1", "matching sysroot"),
         ]:
             file.write_text(original.replace(old, new))

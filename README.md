@@ -11,7 +11,7 @@ fetches each cell on first use.
 | [rules_cpp_toolchain](modules/rules_cpp_toolchain/1/metadata.json) | Root registration for `cxx` | `rules_cpp_toolchain/rules/` |
 | [cpp_devtools](modules/cpp_devtools/1/metadata.json) | Root development dependency | `cpp_devtools/bxl/` |
 | [clang](artifacts/clang-23.1.8-1.json) | Optional compiler input | Official clangup release on R2 |
-| [libcxx](artifacts/libcxx-23.1.8-2.json) | Target runtime and sources | clangup binaries and matching LLVM sources |
+| [libcxx](artifacts/libcxx-23.1.8-1.json) | Target runtime and sources | clangup binaries and matching LLVM sources |
 | [el7](artifacts/el7-2026.12.1-1.json), [el8](artifacts/el8-2026.12.1-1.json), [musl](artifacts/musl-2026.12.1-1.json) | Target sysroot | clangup target headers, libraries and ABI metadata |
 
 The two rule consumers share the same `rules_cppm` providers. The application
@@ -189,7 +189,7 @@ It verifies each target manifest against the release and checks that
 they agree on the archive digest. Buck2 verifies the bytes on download.
 
 ```sh
-for release in clang@23.1.8-1 libcxx@23.1.8-2 el7@2026.12.1-1 el8@2026.12.1-1 musl@2026.12.1-1
+for release in clang@23.1.8-1 libcxx@23.1.8-1 el7@2026.12.1-1 el8@2026.12.1-1 musl@2026.12.1-1
 do
     python3 ../buckmod/tools/clangup_index.py "$release" > record.tmp &&
         mv record.tmp "artifacts/${release%@*}-${release#*@}.json" || exit 1

@@ -13,7 +13,7 @@ manifest = module(
         rules = "1",
         compiler = "clang@23.1.8-1",
         host = _X86,
-        runtime = "libcxx@23.1.8-2",
+        runtime = "libcxx@23.1.8-1",
         targets = {
             "host": sdk(_X86, "el7@2026.12.1-1"),
             "newer": sdk(_X86, _EL8, linkage = "shared"),
