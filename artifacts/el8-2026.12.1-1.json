@@ -1,0 +1,38 @@
+{
+  "el8@2026.12.1-1": {
+    "artifacts": {
+      "aarch64-unknown-linux-gnu": {
+        "sdk": {
+          "abi": {
+            "cpu_isa": "armv8-a",
+            "distribution": "centos",
+            "distribution_version": "8.5.2111",
+            "interpreter": "/lib/ld-linux-aarch64.so.1",
+            "libc": "glibc",
+            "libc_version": "2.28",
+            "linux_uapi": "4.18.0-348.el8"
+          },
+          "role": "sysroot"
+        },
+        "sha256": "71cc2b88ea581fa46dad93ae47988cf3843a96b2f75bf4f3ebf7c10dc9e0914d",
+        "url": "https://dl.clangup.dev/releases/el8/2026.12.1-1/targets/aarch64-unknown-linux-gnu/component.tar.zst"
+      },
+      "x86_64-unknown-linux-gnu": {
+        "sdk": {
+          "abi": {
+            "cpu_isa": "x86-64",
+            "distribution": "centos",
+            "distribution_version": "8.5.2111",
+            "interpreter": "/lib64/ld-linux-x86-64.so.2",
+            "libc": "glibc",
+            "libc_version": "2.28",
+            "linux_uapi": "4.18.0-348.el8"
+          },
+          "role": "sysroot"
+        },
+        "sha256": "a1c44623dbc8377ea43489cfc89a6d3d5dd78a34b562aa4214a1c186c47e82d4",
+        "url": "https://dl.clangup.dev/releases/el8/2026.12.1-1/targets/x86_64-unknown-linux-gnu/component.tar.zst"
+      }
+    }
+  }
+}
