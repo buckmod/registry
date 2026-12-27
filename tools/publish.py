@@ -178,6 +178,40 @@ def validate_catalog(index, resolver):
         ) from exc
 
 
+def check_releases(history, candidate):
+    """Preserve the first published contract even after a version is withdrawn."""
+    for key, entry in sorted(candidate.items()):
+        if key not in history:
+            continue
+        previous = history[key]
+        for field in sorted(previous.keys() | entry.keys()):
+            if (
+                field not in previous
+                or field not in entry
+                or encode(previous[field]) != encode(entry[field])
+            ):
+                raise ValueError(
+                    f"{key}: published field {field} changed. Choose a new version"
+                )
+
+
+def history_for(output):
+    ledger = output / "history.json"
+    if ledger.is_file():
+        return load(ledger)
+    if not (output / "latest.json").exists():
+        return {}
+    # Seed a local publisher that already has a distribution tree.
+    digest = load(output / "latest.json")["registry"]["sha256"]
+    if not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("invalid previous snapshot digest")
+    data = (output / "snapshots" / (digest + ".tar.gz")).read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("corrupt previous snapshot")
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        return json.load(archive.extractfile("index.json"), object_pairs_hook=unique)
+
+
 def publish(root, sources, output, base_url):
     base_url = base_url.rstrip("/")
     url = urlsplit(base_url)
@@ -234,10 +268,13 @@ def publish(root, sources, output, base_url):
             index[key] = entry
     resolver = checkout(sources, load(root / "bootstrap.json"), bootstrap=True)
     validate_catalog(index, resolver)
+    history = history_for(output)
+    check_releases(history, index)
     pins = {
         "buckmod": archive("bootstrap/buckmod", resolver),
         "registry": archive("snapshots", {"index.json": (encode(index), False)}),
     }
+    publish_file(output / "history.json", encode(history | index))
     # Update discovery only after all referenced archives are available.
     publish_file(output / "latest.json", encode(pins))
     return pins
