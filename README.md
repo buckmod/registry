@@ -135,3 +135,20 @@ The tests start a temporary loopback server, record archive requests and
 repeat queries with the server stopped. The GCC option tests a compiler
 switch with the existing lock. The R2 option downloads the pinned Linux
 x86-64 compiler and checks the compilation database for its path.
+
+### Verify a pinned snapshot
+
+[The consumer workflow](.github/workflows/consumer.yml) uses a fresh Git
+object store for each repository. Run the following from this checkout
+to test the exact resolver and module commits independent of local branches.
+
+```sh
+pins=$(mktemp -d)
+python3 tools/fetch_pins.py "$pins"
+BUCKMOD_SOURCES="$pins" BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s tests -v
+```
+
+The launcher comes from the example workspace. The test advances discovery
+to a new candidate before rebuilding the earlier locked consumer. Public
+promotion requires this job. Run the R2 variant separately to exercise
+remote compiler artifacts.
