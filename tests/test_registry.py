@@ -120,6 +120,37 @@ class Registry(unittest.TestCase):
             self.publish(alt)
         self.assertEqual(load(self.dist / "latest.json"), original)
 
+    def test_version_history(self):
+        candidate = self.work / "releases"
+        candidate.mkdir()
+        shutil.copyfile(ROOT / "bootstrap.json", candidate / "bootstrap.json")
+        path = candidate / "modules/lib/1/metadata.json"
+        path.parent.mkdir(parents=True)
+        source = {"url": "https://example.org/pkg.tar.gz", "sha256": "a" * 64}
+        record = {"source": source}
+        path.write_text(json.dumps(record))
+        pins = self.publish(candidate)
+        (self.dist / "history.json").unlink()
+        self.assertEqual(self.publish(candidate), pins)
+        path.unlink()
+        removed = self.publish(candidate)
+        for field, change in [
+            ("sha256", {"source": source | {"sha256": "b" * 64}}),
+            ("toolchain", {"toolchain": "cxx"}),
+            ("platform", {"platform": ["prelude"]}),
+            ("dev_only", {"dev_only": True}),
+            ("rename", {"rename": {}}),
+        ]:
+            path.write_text(json.dumps(record | change))
+            with self.assertRaisesRegex(ValueError, "lib@1: published field " + field):
+                self.publish(candidate)
+            self.assertEqual(load(self.dist / "latest.json"), removed)
+        updated = path.parents[1] / "2/metadata.json"
+        updated.parent.mkdir()
+        path.rename(updated)
+        self.assertIn("lib@2", self.index(self.publish(candidate)))
+        self.assertEqual(self.index(pins)["lib@1"], source)
+
     def test_archive_integrity(self):
         pins = self.publish()
         path = self.dist / urlsplit(pins["registry"]["url"]).path.lstrip("/")

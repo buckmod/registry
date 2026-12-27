@@ -152,3 +152,13 @@ The launcher comes from the example workspace. The test advances discovery
 to a new candidate before rebuilding the earlier locked consumer. Public
 promotion requires this job. Run the R2 variant separately to exercise
 remote compiler artifacts.
+
+### Release identity
+
+Keep `history.json` with the distribution tree. It records the first resolved
+record for each `name@version`, including artifact metadata, aliases, roles
+and dependencies. The publisher compares complete records before promoting
+a candidate. A removed version remains reserved. Changing a digest, a
+source URL or the dependency contract requires a new version. Republishing
+an identical record is safe. Retain the immutable archives for locked
+consumers even when a version leaves the current snapshot.
