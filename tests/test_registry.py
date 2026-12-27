@@ -71,6 +71,55 @@ class Registry(unittest.TestCase):
                 self.publish(alternate)
             self.assertEqual(load(self.dist / "latest.json"), second)
 
+    def test_candidate_validation(self):
+        alt = self.work / "candidate"
+        alt.mkdir()
+        shutil.copyfile(ROOT / "bootstrap.json", alt / "bootstrap.json")
+
+        def record(name, version="1", **metadata):
+            path = alt / "modules" / name / version / "metadata.json"
+            path.parent.mkdir(exist_ok=True, parents=True)
+            pin = {"url": "https://example.org/lib.tar.gz", "sha256": "a" * 64}
+            path.write_text(json.dumps({"source": pin, **metadata}))
+            return path
+
+        record("base")
+        record("base", "2")
+        record("left", deps={"base": "1"})
+        record("right", deps={"base": "1"})
+        record("app", deps={"left": "1", "right": "1"})
+        record(
+            "extra",
+            deps={"base": "2"},
+            use_repo={"test": ["runner"]},
+            rename={"runner": "tests"},
+        )
+        original = self.publish(alt)
+        for name, kwargs, message in [
+            ("root", {}, "reserved"),
+            ("a+b", {}, "Invalid"),
+            ("invalid", {"dev_only": "yes"}, "boolean"),
+            ("invalid", {"toolchain": "cxx", "dev_only": True}, "toolchain role"),
+            ("invalid", {"rename": {"missing": "a"}}, "undeclared"),
+            ("invalid", {"platform": ["registry"]}, "bootstrap cell"),
+            (
+                "invalid",
+                {"deps": {"base": "1"}, "use_repo": {"hook": ["base"]}},
+                "Duplicate dependency",
+            ),
+        ]:
+            with self.subTest(name=name, metadata=kwargs):
+                path = record(name, **kwargs)
+                with self.assertRaisesRegex(ValueError, message):
+                    self.publish(alt)
+                path.unlink()
+                self.assertEqual(load(self.dist / "latest.json"), original)
+        record("alpha", deps={"beta": "1"})
+        record("beta", deps={"alpha": "1"})
+        with self.assertRaisesRegex(ValueError, "alpha@1 -> beta@1 -> alpha@1"):
+            self.publish(alt)
+        self.assertEqual(load(self.dist / "latest.json"), original)
+
     def test_archive_integrity(self):
         pins = self.publish()
         path = self.dist / urlsplit(pins["registry"]["url"]).path.lstrip("/")

@@ -1,0 +1,36 @@
+"""Check metadata using the same rules that will resolve this snapshot."""
+
+load("//:index.json", index = "value")
+load("//internal:validate.bzl", "bind_imports", "check_deps", "check_entry")
+
+def _check(ctx):
+    for key, entry in index.items():
+        name, _, version = key.partition("@")
+        problem = check_deps({name: version})
+        if problem:
+            fail(key + ": " + problem)
+        if "artifacts" in entry:
+            continue
+        problem = check_entry(entry, False)
+        if problem:
+            fail(key + ": " + problem)
+
+        # Only a consuming workspace knows the extension implementations.
+        # Reserve their requested names so normal alias checks still apply.
+        imports = entry.get("use_repo", {})
+        if type(imports) != "dict":
+            fail(key + ": expected use_repo to map extensions to name lists")
+        outputs = {}
+        for hook, names in imports.items():
+            if type(names) != "list" or any([type(n) != "string" for n in names]):
+                fail(key + ": expected output names for " + hook)
+            outputs[hook] = {n: "1" for n in names}
+            problem = check_deps(outputs[hook])
+            if problem:
+                fail(key + ": " + problem)
+
+        result = bind_imports(name, dict(entry.get("deps", {})), imports, entry.get("rename", {}), entry.get("platform", []), outputs)
+        if type(result) == "string":
+            fail(key + ": " + result)
+
+check = bxl_main(impl = _check, cli_args = {})
