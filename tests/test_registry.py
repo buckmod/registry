@@ -305,8 +305,11 @@ class Registry(Workspace):
         configs.mkdir()
         (configs / "registry").write_text(config(pins))
         self.addCleanup(self.buck, "kill")
-        lock = self.buck("bxl", "buckmod//mod.bxl:resolve")
-        (configs / "modules.lock").write_text(lock)
+        self.assertIn("resolve", self.buck("mod", "--help"))
+        self.assertIn("compdb", self.buck("cpp", "--help"))
+        self.assertEqual(requests, [])
+        self.buck("mod", "resolve")
+        lock = (configs / "modules.lock").read_text()
         self.assertIn("toolchains = prelude,root,rules_cpp_toolchain", lock)
         self.assertIn("cpp_devtools = prelude,rules_cppm,toolchains", lock)
         self.assertCountEqual(
@@ -318,7 +321,7 @@ class Registry(Workspace):
             for key in ("rules_cppm@0.8.0", "rules_cpp_toolchain@1")
         }
         requests.clear()
-        self.buck("bxl", "buckmod//mod.bxl:check")
+        self.buck("mod", "check")
         self.assertLessEqual(set(requests), rules)
         # Start from a fresh checkout with only the pinned configuration.
         self.buck("kill")
@@ -348,31 +351,36 @@ class Registry(Workspace):
         self.buck("run", "//app:app", "-m", "release")
         self.assertCountEqual(requests, rules)
         requests.clear()
-        release = self.bxl("explain.bxl:explain", mode="release")
+        release = json.loads(
+            self.buck("cpp", "explain", "-m", "release", "--target", "root//app:app")
+        )
         self.assertEqual(release["settings"]["compilation_mode"], "opt")
         self.assertEqual(release["runtime"]["compiler"], "clang")
         self.assertEqual(requests, [urlsplit(index["cpp_devtools@1"]["url"]).path])
         server.shutdown()
 
         # All remaining queries use the cached rule cells.
-        self.assertEqual(self.bxl("syntax.bxl:check", "--deps", "true"), [])
-        result = self.bxl("check.bxl:all", "--deps", "true")
+        def cpp(name, *args):
+            return json.loads(
+                self.buck("cpp", name, "--target", "root//app:app", *args)
+            )
+
+        self.assertEqual(cpp("syntax", "--deps", "true"), [])
+        result = cpp("check", "--deps", "true")
         self.assertEqual(len(result), 2)
         for file in result.values():
             report = load(self.project / file)["data"]
             self.assertEqual(report["status"], "success", report["message"])
-        impact = load(self.project / self.bxl("ide.bxl:impact")["path"])["units"]
+        impact = load(self.project / cpp("impact")["path"])["units"]
         self.assertEqual(impact["root//app:app"]["main.cc"]["imports"], ["math"])
-        database = load(self.project / self.bxl("ide.bxl:compdb")["path"])
+        database = load(self.project / cpp("compdb")["path"])
         self.assertEqual(
             {Path(row["file"]).name for row in database},
             {"main.cc", "math.cppm", "square.cc"},
         )
         if os.getenv("BUCKMOD_TEST_R2"):
             self.assertIn("cxx_compiler", str(database))
-        unit = load(
-            self.project / self.bxl("ide.bxl:prepare", "--file", "main.cc")["path"]
-        )
+        unit = load(self.project / cpp("prepare", "--file", "main.cc")["path"])
         self.assertEqual([Path(row["file"]).name for row in unit], ["main.cc"])
 
         if os.getenv("BUCKMOD_TEST_GCC"):

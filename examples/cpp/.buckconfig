@@ -29,3 +29,18 @@ target_platform_detector_spec = target://...->//buck/config:default \
   target:prelude//...->//buck/config:default \
   target:rules_cppm//...->//buck/config:default \
   target:toolchains//...->//buck/config:default
+
+[commands]
+mod.resolve = command buckmod//internal/prepare.bxl:resolve
+mod.check = command buckmod//internal/prepare.bxl:check
+mod.graph = command buckmod//internal/prepare.bxl:graph
+mod.explain = command buckmod//internal/prepare.bxl:explain
+cpp.explain = cpp_devtools//explain.bxl:explain
+cpp.compdb = cpp_devtools//ide.bxl:compdb
+cpp.impact = cpp_devtools//ide.bxl:impact
+cpp.prepare = cpp_devtools//ide.bxl:prepare
+cpp.syntax = cpp_devtools//syntax.bxl:check
+cpp.check = cpp_devtools//check.bxl:all
+
+[command_outputs]
+mod.resolve = .buckconfig.d/modules.lock

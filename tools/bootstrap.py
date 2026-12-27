@@ -92,7 +92,11 @@ def bootstrap(project, base, pair=None, update=False):
             ROOT / "examples/cpp",
             project,
             ignore=shutil.ignore_patterns(
-                "buck-out", ".buckconfig.local", ".buckconfig.d", ".buckmod"
+                "buck-out",
+                ".buckconfig.local",
+                ".buckconfig.d",
+                ".buckmod",
+                ".buck2-commands",
             ),
         )
     elif not (project / "MODULE.bzl").is_file():

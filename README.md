@@ -76,22 +76,25 @@ output directory. Serve only that directory.
 In another terminal, use the [example](examples/cpp/MODULE.bzl) with
 DotSlash, Python and a local Clang installation with libc++, LLD,
 clang-scan-deps, clang-format and clang-tidy. The launcher pins a Buck2
-build supporting strict mappings and HTTP archive cells.
+build supporting workspace commands, strict mappings and HTTP archive cells.
+The [root configuration](examples/cpp/.buckconfig) binds `mod` to the
+bootstrap resolver so it can create the first lock. The lock then makes
+the root's `cpp_devtools` development dependency available to `cpp`.
+Run `./buck2 mod --help` or `./buck2 cpp --help` to list the commands.
 
 ```sh
 cd .work/demo
-./buck2 bxl buckmod//mod.bxl:resolve > modules.lock.tmp &&
-    mv modules.lock.tmp .buckconfig.d/modules.lock
-./buck2 bxl buckmod//mod.bxl:check
-./buck2 bxl buckmod//mod.bxl:graph
+./buck2 mod resolve
+./buck2 mod check
+./buck2 mod graph
 ./buck2 run //app:app
 ./buck2 run //app:app -m release
 ```
 
 Keep the bootstrap pins, root [BUCK](examples/cpp/BUCK) and lock with
 the project. The root package lets Buckmod track the lock as a source
-file. A fresh checkout can build directly from the lock. Run `:check` in
-CI to catch stale settings. The execution platform may load rule cells
+file. A fresh checkout can build directly from the lock. Run `./buck2 mod check`
+in CI to catch stale settings. The execution platform may load rule cells
 through the root `PACKAGE` during verification. After changing the
 manifest or bootstrap pins, replace the entire lock using the commands
 above. Use a shared base URL for projects checked out on other machines.
@@ -113,9 +116,8 @@ checkout while the local snapshot is served.
 ```sh
 cp examples/linux-sdk.bzl .work/demo/MODULE.bzl
 cd .work/demo
-./buck2 bxl buckmod//mod.bxl:resolve > modules.lock.tmp &&
-    mv modules.lock.tmp .buckconfig.d/modules.lock
-./buck2 bxl buckmod//mod.bxl:check
+./buck2 mod resolve
+./buck2 mod check
 ./buck2 run //app:app
 ./buck2 build //app:app -m arm
 ```
@@ -139,7 +141,7 @@ Use `-m custom` to request a source build explicitly. On the default GNU
 profile `-m msan` selects an instrumented runtime built from the locked
 sources and the prebuilt compiler runtime. Source builds require CMake
 and Ninja. See the chosen profile with
-`./buck2 bxl cpp_devtools//explain.bxl:explain -m arm -- --target root//app:app`.
+`./buck2 cpp explain -m arm --target root//app:app`.
 
 ## Run developer tools
 
@@ -147,12 +149,12 @@ Use explicit `root//` labels to identify the consumer's targets from
 another cell. The following commands run in the consumer directory.
 
 ```sh
-./buck2 bxl cpp_devtools//explain.bxl:explain -m release -- --target root//app:app
-./buck2 bxl cpp_devtools//ide.bxl:impact -- --target root//app:app
-./buck2 bxl cpp_devtools//ide.bxl:compdb -- --target root//app:app
-./buck2 bxl cpp_devtools//ide.bxl:prepare -- --target root//app:app --file main.cc
-./buck2 bxl cpp_devtools//syntax.bxl:check -- --target root//app:app --deps true
-./buck2 bxl cpp_devtools//check.bxl:all -- --target root//app:app --deps true
+./buck2 cpp explain -m release --target root//app:app
+./buck2 cpp impact --target root//app:app
+./buck2 cpp compdb --target root//app:app
+./buck2 cpp prepare --target root//app:app --file main.cc
+./buck2 cpp syntax --target root//app:app --deps true
+./buck2 cpp check --target root//app:app --deps true
 ```
 
 The IDE queries return JSON with a `path` to a materialized result.
