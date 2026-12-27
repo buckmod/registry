@@ -14,7 +14,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from tools.publish import ROOT, config, load, publish
+from tools.publish import ROOT, checkout, config, load, publish
 
 
 class Registry(unittest.TestCase):
@@ -124,6 +124,86 @@ class Registry(unittest.TestCase):
                 *args,
             )
         )
+
+    def test_root_cell(self):
+        _, requests = self.serve()
+        sources = self.work / "sources"
+        sources.mkdir()
+        for repo in ("buckmod", "rules_cppm", "rules_cpp_toolchain", "cpp_devtools"):
+            (sources / repo).symlink_to(self.sources / repo)
+        self.sources = sources
+        library = sources / "calc"
+        shutil.copytree(ROOT / "examples/cpp", library)
+        self.project = library
+        cfg = library / ".buckconfig.d"
+        cfg.mkdir()
+        (cfg / "registry").write_text(config(self.publish()))
+        (cfg / "modules.lock").write_text(self.buck("bxl", "buckmod//mod.bxl:resolve"))
+        self.buck("bxl", "buckmod//mod.bxl:check")
+        self.buck("kill")
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", *args], cwd=library, text=True
+            ).strip()
+
+        git("init", "-q")
+        git("add", ".")
+        git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "Standalone library",
+        )
+        source = {"repo": "calc", "commit": git("rev-parse", "HEAD")}
+        (library / "math/square.cc").write_text("#error dirty checkout")
+        files = checkout(sources, source)
+        self.assertEqual(files, checkout(sources, source | {"path": "."}))
+        self.assertTrue(files["buck2"][1])
+        for path in ("", "..", "/math", "math/../app", "math//app", "./math"):
+            with self.assertRaises(ValueError):
+                checkout(sources, source | {"path": path})
+
+        alternate = self.work / "alternate"
+        shutil.copytree(ROOT / "modules", alternate / "modules")
+        shutil.copyfile(ROOT / "bootstrap.json", alternate / "bootstrap.json")
+        record = alternate / "modules/calc/1/metadata.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(
+            json.dumps(
+                {
+                    "source": source,
+                    "deps": {"rules_cppm": "0.8.0"},
+                    "platform": ["prelude", "toolchains"],
+                }
+            )
+        )
+        pins = self.publish(alternate)
+        index = self.index(pins)
+        self.project = self.work / "consumer"
+        shutil.copytree(ROOT / "examples/cpp", self.project)
+        self.addCleanup(self.buck, "kill")
+        cfg = self.project / ".buckconfig.d"
+        cfg.mkdir()
+        (cfg / "registry").write_text(config(pins))
+        module = self.project / "MODULE.bzl"
+        module.write_text(
+            module.read_text()
+            .replace('deps = {"rules_cppm"', 'deps = {"calc":"1","rules_cppm"')
+            .replace('dev_deps = {"cpp_devtools": "1"},', "")
+        )
+        app = self.project / "app/BUCK"
+        app.write_text(app.read_text().replace("//math:math", "calc//math:math"))
+        lock = self.buck("bxl", "buckmod//mod.bxl:resolve")
+        self.assertNotIn("cpp_devtools", lock)
+        (cfg / "modules.lock").write_text(lock)
+        requests.clear()
+        self.buck("run", "//app:app")
+        self.assertIn(urlsplit(index["calc@1"]["url"]).path, requests)
+        self.assertNotIn(urlsplit(index["cpp_devtools@1"]["url"]).path, requests)
 
     def test_workspace(self):
         server, requests = self.serve()

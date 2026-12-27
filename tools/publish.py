@@ -42,8 +42,9 @@ def token(value):
 
 def checkout(sources, source, *, bootstrap=False):
     """Read only committed files. A dirty checkout must not change a release."""
-    if source.keys() != (
-        {"repo", "commit"} if bootstrap else {"repo", "commit", "path"}
+    required = {"repo", "commit"}
+    if source.keys() != required and (
+        bootstrap or source.keys() != required | {"path"}
     ):
         raise ValueError(f"unexpected Git source fields {sorted(source)}")
     repo = sources / token(source["repo"])
@@ -53,8 +54,13 @@ def checkout(sources, source, *, bootstrap=False):
     if bootstrap:
         tree = commit
         paths = ["defs.bzl", "extensions", "internal", "mod.bxl"]
+    elif source.get("path", ".") == ".":
+        tree = commit
+        paths = []
     else:
         path = source["path"]
+        if not isinstance(path, str):
+            raise ValueError("expected a Git source path")
         for part in path.split("/"):
             token(part)
         tree = f"{commit}:{path}"
