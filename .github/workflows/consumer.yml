@@ -3,6 +3,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      rollback:
+        description: Optional SHA-256 of a previously verified pair
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -33,3 +39,46 @@ jobs:
       - name: Build and query independent locked consumers
         working-directory: buckmod-registry
         run: BUCKMOD_SOURCES=../pins BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s tests -v
+
+      - name: Assemble the candidate at the public origin
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        working-directory: buckmod-registry
+        env:
+          ORIGIN: ${{ vars.REGISTRY_URL }}
+        run: python3 tools/publish.py --sources ../pins --base-url "$ORIGIN"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          name: registry-candidate
+          path: buckmod-registry/dist
+          if-no-files-found: error
+
+  promote:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'buckmod/registry'
+    needs: consumer
+    runs-on: ubuntu-24.04
+    environment: registry-release
+    concurrency:
+      group: registry-promotion
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: registry-candidate
+          path: dist
+      - name: Install the R2 client
+        run: |
+          python3 -m venv .work/client
+          .work/client/bin/pip install boto3==1.40.61
+      - name: Verify and promote
+        env:
+          REGISTRY_URL: ${{ vars.REGISTRY_URL }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          ROLLBACK: ${{ inputs.rollback }}
+        run: .work/client/bin/python -m tools.promote

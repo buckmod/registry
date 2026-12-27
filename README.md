@@ -162,3 +162,29 @@ a candidate. A removed version remains reserved. Changing a digest, a
 source URL or the dependency contract requires a new version. Republishing
 an identical record is safe. Retain the immutable archives for locked
 consumers even when a version leaves the current snapshot.
+
+## Publish to R2
+
+Use a dedicated registry bucket with a public HTTPS domain. Configure
+[the R2 S3 client](https://developers.cloudflare.com/r2/examples/aws/boto3/)
+with an object read/write key scoped to that bucket. Set the repository
+variable `REGISTRY_URL` to `https://<domain>/registry`. In a protected
+`registry-release` environment restricted to `main`, set `R2_ACCOUNT_ID`
+and `R2_BUCKET` as variables and `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` as environment secrets. Restrict deployment approval
+to the release job in [the compatibility workflow](.github/workflows/consumer.yml).
+The uploader writes only under `registry/`. Keep the bucket and its
+credentials separate from other distributions.
+
+Dispatch that workflow from `main`. The consumer job tests and assembles
+the pinned sources. The promotion job checks the remote version history,
+uploads immutable archives and verifies the bytes served over HTTPS.
+It checks the snapshot and stores the verified pair at
+`pairs/<sha256>.json` before replacing `latest.json`. Disable edge caching
+of `latest.json` and `history.json`. Keep earlier pairs, snapshots and
+source archives so old locks can fetch them on a cold checkout.
+
+For rollback, dispatch the workflow with a previous pair digest in
+`rollback`. The job verifies the existing objects before switching
+discovery. Consumers that already committed a pair and lock retain their
+selection until the next explicit update.
