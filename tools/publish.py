@@ -2,6 +2,7 @@
 """Publish immutable Buckmod cells and print the workspace bootstrap pins."""
 
 import argparse
+import graphlib
 import gzip
 import hashlib
 import io
@@ -130,6 +131,53 @@ def validate_pin(pin):
             token(part)
 
 
+def validate_catalog(index, resolver):
+    """Run the published validator in an isolated workspace before promotion."""
+    buck = ROOT / "examples/cpp/buck2"
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        (work / ".buckconfig").write_text("[cells]\nroot = .\n")
+        (work / "index.json").write_bytes(encode(index))
+        (work / "validate.bxl").write_bytes((ROOT / "tools/validate.bxl").read_bytes())
+        for name, (data, _) in resolver.items():
+            path = work / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        try:
+            result = subprocess.run(
+                [buck, "bxl", "//validate.bxl:check"],
+                check=False,
+                cwd=work,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if result.returncode:
+                raise ValueError("invalid registry metadata: " + result.stderr)
+        finally:
+            subprocess.run(
+                [buck, "kill"], check=False, cwd=work, capture_output=True, timeout=30
+            )
+
+    # Different versions of a package can belong to unrelated application graphs.
+    edges = graphlib.TopologicalSorter()
+    for owner, entry in index.items():
+        for name, version in entry.get("deps", {}).items():
+            key = f"{name}@{version}"
+            if key not in index:
+                raise ValueError(f"{owner} requires missing {key}")
+            dep = index[key]
+            if dep.get("toolchain") or dep.get("dev_only") or "artifacts" in dep:
+                raise ValueError(f"{owner} cannot import {key} as a dependency")
+            edges.add(owner, key)
+    try:
+        edges.prepare()
+    except graphlib.CycleError as exc:
+        raise ValueError(
+            "Dependency cycle: " + " -> ".join(reversed(exc.args[1]))
+        ) from exc
+
+
 def publish(root, sources, output, base_url):
     base_url = base_url.rstrip("/")
     url = urlsplit(base_url)
@@ -184,15 +232,8 @@ def publish(root, sources, output, base_url):
             for pin in entry["artifacts"].values():
                 validate_pin(pin)
             index[key] = entry
-    for owner, entry in index.items():
-        for name, version in entry.get("deps", {}).items():
-            key = f"{name}@{version}"
-            if key not in index:
-                raise ValueError(f"{owner} requires missing {key}")
-            dep = index[key]
-            if dep.get("toolchain") or dep.get("dev_only") or "artifacts" in dep:
-                raise ValueError(f"{owner} cannot import {key} as a dependency")
     resolver = checkout(sources, load(root / "bootstrap.json"), bootstrap=True)
+    validate_catalog(index, resolver)
     pins = {
         "buckmod": archive("bootstrap/buckmod", resolver),
         "registry": archive("snapshots", {"index.json": (encode(index), False)}),

@@ -19,7 +19,7 @@ publisher needs local Git checkouts of the package sources.
 
 ## Publish locally
 
-Use Python 3.11 or newer and Git. The publisher reads pinned commits from
+Use Python 3.11 or newer, Git and DotSlash. The publisher reads pinned commits from
 sibling checkouts of `buckmod`, `rules_cppm`, `rules_cpp_toolchain` and
 `cpp_devtools`. Use `--sources` to point at a different parent directory.
 Each package record pins a commit in its own repository.
@@ -106,7 +106,10 @@ The publisher packages the resolver from [bootstrap.json](bootstrap.json)
 separately. Each compressed archive is named by its SHA-256 digest.
 A snapshot contains only `index.json`. Its keys are exact
 `name@version` strings. It stores the archive location and digest
-alongside the published dependency metadata. The publisher updates
+alongside the published dependency metadata. Before promotion, the publisher runs the pinned Buckmod
+validators in a temporary workspace with the example launcher. It checks
+aliases, roles and unconditional cycles between exact releases. The consuming
+workspace resolves overrides and extension outputs. The publisher updates
 `dist/latest.json` last with the two bootstrap pins. Previous snapshots
 remain available while their archives are retained.
 
