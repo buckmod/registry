@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from tools.publish import ROOT, checkout, config, load, publish
 
 
-class Registry(unittest.TestCase):
+class Workspace(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -38,6 +38,55 @@ class Registry(unittest.TestCase):
             self.assertEqual(archive.getnames(), ["index.json"])
             return json.load(archive.extractfile("index.json"))
 
+    def serve(self):
+        requests = []
+
+        class Handler(SimpleHTTPRequestHandler):
+            def do_GET(self):
+                requests.append(self.path)
+                super().do_GET()
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), functools.partial(Handler, directory=self.dist)
+        )
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.origin = f"http://127.0.0.1:{server.server_port}"
+        return server, requests
+
+    def buck(self, *args):
+        result = subprocess.run(
+            ["./buck2", *args],
+            cwd=self.project,
+            env={**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"},
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=1800 if os.getenv("BUCKMOD_TEST_R2") else 120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def bxl(self, name, *args, mode=None):
+        flags = ["-m", mode] if mode else []
+        return json.loads(
+            self.buck(
+                "bxl",
+                "cpp_devtools//" + name,
+                *flags,
+                "--",
+                "--target",
+                "root//app:app",
+                *args,
+            )
+        )
+
+
+class Registry(Workspace):
     def test_snapshot(self):
         first = self.publish()
         index = self.index(first)
@@ -157,53 +206,6 @@ class Registry(unittest.TestCase):
         path.write_bytes(b"damaged")
         with self.assertRaisesRegex(ValueError, "corrupt immutable archive"):
             self.publish()
-
-    def serve(self):
-        requests = []
-
-        class Handler(SimpleHTTPRequestHandler):
-            def do_GET(self):
-                requests.append(self.path)
-                super().do_GET()
-
-            def log_message(self, *args):
-                pass
-
-        server = ThreadingHTTPServer(
-            ("127.0.0.1", 0), functools.partial(Handler, directory=self.dist)
-        )
-        self.addCleanup(server.server_close)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.shutdown)
-        self.origin = f"http://127.0.0.1:{server.server_port}"
-        return server, requests
-
-    def buck(self, *args):
-        result = subprocess.run(
-            ["./buck2", *args],
-            cwd=self.project,
-            env={**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"},
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=1800 if os.getenv("BUCKMOD_TEST_R2") else 120,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout
-
-    def bxl(self, name, *args, mode=None):
-        flags = ["-m", mode] if mode else []
-        return json.loads(
-            self.buck(
-                "bxl",
-                "cpp_devtools//" + name,
-                *flags,
-                "--",
-                "--target",
-                "root//app:app",
-                *args,
-            )
-        )
 
     def test_root_cell(self):
         _, requests = self.serve()
