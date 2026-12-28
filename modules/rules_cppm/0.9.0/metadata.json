@@ -1,7 +1,0 @@
-{
-  "manifest": true,
-  "source": {
-    "repo": "rules_cppm",
-    "commit": "04aeaea17804faf4158f281f97c3f06ca5e260bd"
-  }
-}

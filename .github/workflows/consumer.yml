@@ -5,25 +5,28 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      rollback:
-        description: Optional SHA-256 of a previously verified snapshot
+      operation:
+        type: choice
+        options: [sdk, rollback]
+        required: true
+      release:
+        description: Clangup component@version-revision or published snapshot digest
         type: string
-        required: false
+        required: true
 permissions:
   contents: read
 jobs:
   consumer:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     container: fedora:45
     timeout-minutes: 30
-    outputs:
-      publisher: ${{ steps.publisher.outputs.commit }}
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - name: Install host tools
         run: |
-          dnf install -y python3 git diffutils tar gzip zstd binutils python3-pyyaml \
+          dnf install -y python3 git nodejs npm diffutils tar gzip zstd binutils python3-pyyaml \
             clang clang-tools-extra llvm lld compiler-rt libcxx-devel libcxx-static \
             libcxxabi-devel libcxxabi-static libunwind-devel gcc-c++ libstdc++-devel libasan
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -31,10 +34,9 @@ jobs:
           path: buckmod-registry
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        id: publisher
         with:
           repository: buckmod/buckmod
-          ref: ${{ vars.BUCKMOD_REF || '9c038d788b0de982787ecdf82df1696a2c042a3d' }}
+          ref: ${{ vars.BUCKMOD_TEST_REF || 'main' }}
           fetch-depth: 0
           path: buckmod
           persist-credentials: false
@@ -45,32 +47,63 @@ jobs:
           tar xf /tmp/dotslash.tar.gz -C /usr/local/bin
       - name: Fetch the candidate's pinned Git objects
         working-directory: buckmod
-        run: python3 -m registry.fetch_pins ../buckmod-registry ../pins --origin https://github.com/buckmod
-      - name: Build and query independent locked consumers
-        working-directory: buckmod
-        run: BUCKMOD_SOURCES=../pins BUCKMOD_TEST_GCC=1 python3 -m unittest discover -s registry/tests -v
-
-      - name: Assemble the candidate at the public origin
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-        working-directory: buckmod
-        env:
-          ORIGIN: ${{ vars.REGISTRY_URL }}
-        run: python3 -m registry.publish ../buckmod-registry --output ../buckmod-registry/dist --sources ../pins --base-url "$ORIGIN"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: python3 -m registry.fetch_pins registry/tests/fixtures ../pins --origin https://github.com/buckmod
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          name: registry-candidate
-          path: buckmod-registry/dist
-          if-no-files-found: error
+          repository: buckmod/buck2-cpp-starter
+          ref: 6d5a980b4bf0a6d86b8d943f75ef14baad8b3ede # v0.1.0
+          path: pins/buck2-cpp-starter
+          persist-credentials: false
+      - name: Exercise the Worker, release lifecycle and locked starter
+        working-directory: buckmod-registry/worker
+        env:
+          BUCKMOD_TEST_GCC: "1"
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          npm ci
+          BUCKMOD_SOURCES="$(realpath ../../pins)" npm run check
 
-  promote:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'buckmod/registry'
+  deploy:
     needs: consumer
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'buckmod/registry' && vars.REGISTRY_DEPLOY == 'true'
+    runs-on: ubuntu-24.04
+    environment: registry-worker
+    concurrency: registry-deployment
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install the pinned deployment tools
+        run: npm ci
+      - name: Deploy the current main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          npm run deploy
+
+  administer:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.repository == 'buckmod/registry'
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 10
     runs-on: ubuntu-24.04
     environment: registry-release
-    concurrency:
-      group: registry-promotion
-      cancel-in-progress: false
+    concurrency: registry-administration
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -78,23 +111,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/buckmod
-          ref: ${{ needs.consumer.outputs.publisher }}
+          ref: 80e5a6bbd376be50d06ed8a77f39ea9207ca9547
           path: buckmod
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: registry-candidate
-          path: dist
-      - name: Install the R2 client
-        run: |
-          python3 -m venv .work/client
-          .work/client/bin/pip install boto3==1.40.61
-      - name: Verify and promote
+      - name: Import an SDK or restore a published snapshot
         env:
-          REGISTRY_URL: ${{ vars.REGISTRY_URL }}
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          ROLLBACK: ${{ inputs.rollback }}
-        run: PYTHONPATH="$PWD/buckmod" .work/client/bin/python -m tools.r2
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          PYTHONPATH="$PWD/buckmod" python3 -m tools.admin
