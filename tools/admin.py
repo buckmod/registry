@@ -3,36 +3,15 @@
 import json
 import os
 import re
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from registry.protocol import encode
+from registry.release import ORIGIN, Client, actions_token
 from tools.clangup_index import build_index
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
-
-
 def submit(operation, payload):
-    http = build_opener(NoRedirect)
-    request = Request(
-        os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=buckmod-registry",
-        headers={
-            "Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
-        },
-    )
-    with http.open(request, timeout=30) as response:
-        token = json.load(response)["value"]
-    change = Request(
-        "https://registry.buckmod.dev/v1/" + operation,
-        data=json.dumps(payload, sort_keys=True).encode(),
-        headers={
-            "Authorization": "Bearer " + token,
-            "Content-Type": "application/json",
-        },
-    )
-    with http.open(change, timeout=330) as response:
-        print(json.load(response))
+    result = Client(ORIGIN, actions_token).request(operation, encode(payload))
+    print(json.dumps(result, sort_keys=True))
 
 
 if __name__ == "__main__":

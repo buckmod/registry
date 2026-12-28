@@ -111,7 +111,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/buckmod
-          ref: 80e5a6bbd376be50d06ed8a77f39ea9207ca9547
+          ref: 1058817f296b1d09e02077fbc2164d73ef01b65f
           path: buckmod
           persist-credentials: false
       - name: Import an SDK or restore a published snapshot
