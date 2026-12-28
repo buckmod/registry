@@ -338,7 +338,10 @@ def publish(root, sources, output, base_url):
 
 def config(pins):
     return (
-        "\n\n".join(
+        "[cells]\nregistry = .buckmod/registry\n\n"
+        "[external_cells]\nbuckmod = archive\nregistry = archive\n\n"
+        "[cell_mappings]\nbuckmod = root,registry\n\n"
+        + "\n\n".join(
             f"[external_cell_{name}]\nurl = {pin['url']}\nsha256 = {pin['sha256']}"
             for name, pin in pins.items()
         )

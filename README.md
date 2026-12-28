@@ -1,9 +1,9 @@
 # Buckmod registry
 
-This repository publishes a static package index and the source archives
-it references. A workspace pins the resolver and registry snapshot in Buck2
-configuration. Buckmod resolves the selected packages into a lock. Buck2
-fetches each cell on first use.
+Create a C++ workspace with pinned Git dependencies or publish a static
+index and its source archives for shared consumption. Both workflows use
+the same Buck2 launcher and project layout. Buckmod resolves the selected
+packages into a lock. Buck2 fetches each cell on first use.
 
 | Package | Workspace declaration | Source |
 | --- | --- | --- |
@@ -18,6 +18,36 @@ The two rule consumers share the same `rules_cppm` providers. The application
 owns the `toolchains` cell, configuration defaults and compiler selection.
 Consumers use the project launcher and the committed lock. Only the
 publisher needs local Git checkouts of the package sources.
+
+## Create a Git workspace
+
+Install Python 3.11 or newer, Git, [DotSlash](https://dotslash-cli.com/)
+and a local C++ toolchain. From this checkout, run the following commands
+with a new destination directory.
+
+```sh
+python3 -m tools.bootstrap ../demo
+cd ../demo
+./buck2 mod graph
+./buck2 run //app:app
+./buck2 run //app:app -c rules_cppm.compiler=gcc
+```
+
+Git is the default. Use `--git` to select it explicitly. The helper reads
+[bootstrap.json](bootstrap.json) and the three C++ package records in this
+checkout, pins their full Git commits and runs `./buck2 mod resolve` and
+`./buck2 mod check`. The project uses GitHub directly and needs no registry
+service. The launcher downloads Buck2 separately through DotSlash.
+
+Commit the generated project, including `.buckconfig.d/buckmod`,
+`MODULE.bzl` and `.buckconfig.d/modules.lock`. A fresh checkout can run
+`./buck2 run //app:app` immediately. To change a dependency, edit its Git
+commit in `MODULE.bzl` and run `./buck2 mod resolve`, then `./buck2 mod check`.
+Use `.buckconfig.d/buckmod` to update the resolver itself.
+
+Libraries can select `toolchains//:asan` to follow the root project's
+address sanitizer setting. The [toolchains cell](examples/cpp/buck/toolchains/workspace.bzl)
+exports this alias so dependencies only need access to the shared toolchain.
 
 ## Create a project from a shared snapshot
 

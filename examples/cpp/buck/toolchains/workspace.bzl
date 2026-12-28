@@ -15,3 +15,9 @@ def remote_platform(**kwargs):
 def cpp_toolchains(**kwargs):
     if get_cell_name() == "toolchains":
         _toolchains(**kwargs)
+        # Source cells can select the sanitizer through the shared toolchains cell.
+        native.configuration_alias(
+            name = "asan",
+            actual = get_root_cell_name() + "//buck/config:sanitizer[address]",
+            visibility = ["PUBLIC"],
+        )

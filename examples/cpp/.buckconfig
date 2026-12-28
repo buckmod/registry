@@ -1,18 +1,14 @@
 [cells]
 root = .
 buckmod = .buckmod/buckmod
-registry = .buckmod/registry
 prelude = prelude
 toolchains = buck/toolchains
 none = none
 
 [external_cells]
 prelude = bundled
-buckmod = archive
-registry = archive
 
 [cell_mappings]
-buckmod = root,registry
 prelude = toolchains,config=prelude,ovr_config=prelude,fbcode=none,fbcode_macros=none,fbsource=none,buck=none
 
 [build]

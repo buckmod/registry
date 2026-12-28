@@ -1,8 +1,10 @@
 """Create, update and rebuild an independent workspace."""
 
 import json
+import os
 import shutil
 import subprocess
+from unittest.mock import patch
 
 import test_registry
 
@@ -11,6 +13,56 @@ from tools.publish import ROOT
 
 
 class Bootstrap(test_registry.Workspace):
+    def test_git_cells(self):
+        self.project = self.work / "git-consumer"
+        with (
+            patch(
+                "tools.bootstrap.git_origin",
+                lambda repo: (self.sources / repo).as_uri(),
+            ),
+            patch(
+                "tools.bootstrap.discover",
+                side_effect=AssertionError("unexpected registry"),
+            ),
+        ):
+            bootstrap(self.project)
+        self.addCleanup(self.buck, "kill")
+        cfg = self.project / ".buckconfig.d"
+        self.assertEqual({p.name for p in cfg.iterdir()}, {"modules.lock", "buckmod"})
+        self.assertIn("buckmod = git", (cfg / "buckmod").read_text())
+        lock = (cfg / "modules.lock").read_text()
+        self.assertNotIn("registry", lock)
+        for name in ("rules_cppm", "rules_cpp_toolchain", "cpp_devtools"):
+            self.assertIn(name + " = git", lock)
+        self.buck("run", "//app:app")
+        if os.getenv("BUCKMOD_TEST_GCC"):
+            self.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
+        self.buck("mod", "check")
+        self.buck("mod", "resolve")
+        self.assertEqual((cfg / "modules.lock").read_text(), lock)
+        graph = self.buck("mod", "graph")
+        self.assertNotIn("registry", graph)
+        self.assertIn("toolchain cxx -> rules_cpp_toolchain@git.", graph)
+        self.assertTrue(self.buck("cpp", "compdb", "--target", "root//app:app"))
+        with self.assertRaises(FileExistsError):
+            bootstrap(self.project)
+        with self.assertRaisesRegex(ValueError, "registry-backed"):
+            bootstrap(self.project, self.origin, update=True)
+        self.assertEqual((cfg / "modules.lock").read_text(), lock)
+
+    def test_git_guards(self):
+        project = self.work / "invalid"
+        with self.assertRaisesRegex(ValueError, "--registry"):
+            bootstrap(project, pair="0" * 64)
+        with self.assertRaisesRegex(ValueError, "--registry"):
+            bootstrap(project, update=True)
+        with (
+            patch("tools.bootstrap.resolve", side_effect=RuntimeError("failed")),
+            self.assertRaisesRegex(RuntimeError, "failed"),
+        ):
+            bootstrap(project)
+        self.assertFalse(project.exists())
+
     def test_refresh_source_dependency(self):
         self.serve()
         self.publish()
@@ -20,7 +72,13 @@ class Bootstrap(test_registry.Workspace):
         lib = self.project / "lib"
         lib.mkdir()
         (lib / "MODULE.bzl").write_text(
-            'load("@buckmod//:defs.bzl", "module")\nmanifest = module("lib")\n'
+            'load("@buckmod//:defs.bzl", "module")\n'
+            'manifest = module("lib", platform = ["prelude", "toolchains"])\n'
+        )
+        (lib / "BUCK").write_text(
+            'genrule(name = "mode", out = "mode", cmd = select({'
+            '"toolchains//:asan": "echo address > $OUT", '
+            '"DEFAULT": "echo plain > $OUT"}))\n'
         )
         module = self.project / "MODULE.bzl"
         module.write_text(
@@ -33,6 +91,10 @@ class Bootstrap(test_registry.Workspace):
         bootstrap(self.project, self.origin, update=True)
         self.assertIn("lib@local", self.buck("mod", "graph"))
         self.buck("mod", "check")
+        for mode, value in (("debug", "plain"), ("asan", "address")):
+            output = self.work / mode
+            self.buck("build", "lib//:mode", "-m", mode, "--out", str(output))
+            self.assertEqual(output.read_text().strip(), value)
 
     def test_bootstrap(self):
         _, requests = self.serve()

@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from tools.publish import ROOT, config, publish_file, unique
+from tools.publish import ROOT, config, load, publish_file, token, unique
 from tools.transport import open_registry
 
 
@@ -52,6 +52,11 @@ def discover(base, pair=None):
     return digest, config(pins).encode()
 
 
+def resolve(project):
+    for command in ("resolve", "check"):
+        subprocess.run(["./buck2", "mod", command], cwd=project, check=True)
+
+
 def refresh(project, settings):
     directory = project / ".buckconfig.d"
     directory.mkdir(exist_ok=True)
@@ -65,8 +70,7 @@ def refresh(project, settings):
         try:
             # Cell identities are needed before Buck2 processes BXL command options.
             os.replace(candidate, registry)
-            for command in ("resolve", "check"):
-                subprocess.run(["./buck2", "mod", command], cwd=project, check=True)
+            resolve(project)
         except BaseException:
             for path, data in previous.items():
                 if data is None:
@@ -76,12 +80,70 @@ def refresh(project, settings):
             raise
 
 
-def bootstrap(project, base, pair=None, update=False):
-    digest, settings = discover(base.rstrip("/"), pair)
-    if not update:
+def git_origin(repo):
+    return f"https://github.com/buckmod/{token(repo)}.git"
+
+
+def git_source(source):
+    if source.get("path", ".") != ".":
+        raise ValueError("Git cells require a package at the repository root")
+    commit = source["commit"]
+    if not re.fullmatch("[0-9a-f]{40}", commit):
+        raise ValueError("expected a full Git commit")
+    return git_origin(source["repo"]), commit
+
+
+def git_settings():
+    origin, commit = git_source(load(ROOT / "bootstrap.json"))
+    return (
+        "[external_cells]\nbuckmod = git\n\n"
+        "[cell_mappings]\nbuckmod = root\n\n"
+        f"[external_cell_buckmod]\ngit_origin = {origin}\ncommit_hash = {commit}\n"
+    )
+
+
+def git_manifest():
+    def pin(package, version):
+        record = load(ROOT / "modules" / package / version / "metadata.json")
+        origin, commit = git_source(record["source"])
+        return f'git("{origin}", commit = "{commit}")'
+
+    return f"""load("@buckmod//:defs.bzl", "git", "module", "toolchain")
+
+manifest = module(
+    "demo",
+    deps = {{"rules_cppm": {pin("rules_cppm", "0.9.0")}}},
+    dev_deps = {{"cpp_devtools": {pin("cpp_devtools", "0.1.0")}}},
+    toolchains = [toolchain("rules_cpp_toolchain", {pin("rules_cpp_toolchain", "0.1.0")})],
+)
+"""
+
+
+def bootstrap(project, base=None, pair=None, update=False):
+    if base is None and (pair or update):
+        raise ValueError("--pair and --update require --registry")
+    if update:
+        if (
+            not (project / "MODULE.bzl").is_file()
+            or not (project / ".buckconfig.d/registry").is_file()
+        ):
+            raise ValueError("expected an existing registry-backed project")
+    elif project.exists() or project.is_symlink():
+        raise FileExistsError(project)
+
+    digest, settings = (
+        discover(base.rstrip("/"), pair) if base is not None else (None, None)
+    )
+    if update:
+        refresh(project, settings)
+        return digest
+
+    project.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=project.parent) as tmp:
+        work = Path(tmp) / "workspace"
         shutil.copytree(
             ROOT / "examples/cpp",
-            project,
+            work,
             ignore=shutil.ignore_patterns(
                 "buck-out",
                 ".buckconfig.local",
@@ -90,19 +152,42 @@ def bootstrap(project, base, pair=None, update=False):
                 ".buck2-commands",
             ),
         )
-    elif not (project / "MODULE.bzl").is_file():
-        raise ValueError("expected an existing Buckmod project")
-    refresh(project, settings)
+        try:
+            if settings is None:
+                directory = work / ".buckconfig.d"
+                directory.mkdir()
+                (directory / "buckmod").write_text(git_settings())
+                (work / "MODULE.bzl").write_text(git_manifest())
+                resolve(work)
+            else:
+                refresh(work, settings)
+        finally:
+            subprocess.run(
+                ["./buck2", "kill"], cwd=work, capture_output=True, check=False
+            )
+        shutil.copytree(
+            work, project, ignore=shutil.ignore_patterns("buck-out", ".buck2-commands")
+        )
     return digest
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
-    parser.add_argument("--registry", required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--git",
+        action="store_true",
+        help="pin the resolver and C++ packages directly from Git (default)",
+    )
+    mode.add_argument("--registry", help="use a published registry snapshot")
     parser.add_argument(
         "--pair", help="pin a verified pair instead of discovering latest.json"
     )
     parser.add_argument("--update", action="store_true")
     args = parser.parse_args()
-    print(bootstrap(args.project, args.registry, args.pair, args.update))
+    if not args.registry and (args.pair or args.update):
+        parser.error("--pair and --update require --registry")
+    digest = bootstrap(args.project, args.registry, args.pair, args.update)
+    if digest:
+        print(digest)

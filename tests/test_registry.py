@@ -174,45 +174,6 @@ class Registry(Workspace):
         with self.assertRaisesRegex(ValueError, "identity mismatch"):
             self.publish(candidate)
 
-    def test_git_cells(self):
-        self.serve()
-        pins = self.publish()
-        self.project = self.work / "git-consumer"
-        shutil.copytree(ROOT / "examples/cpp", self.project)
-        self.addCleanup(self.buck, "kill")
-        cfg = self.project / ".buckconfig"
-        cfg.write_text(
-            cfg.read_text()
-            .replace("registry = .buckmod/registry\n", "")
-            .replace("registry = archive\n", "")
-            .replace("root,registry", "root")
-            + "\n"
-            + config(pins).partition("[external_cell_registry]")[0]
-        )
-        module = self.project / "MODULE.bzl"
-        text = module.read_text().replace(
-            '"module", "toolchain"', '"git", "module", "toolchain"'
-        )
-        for name, version in (
-            ("rules_cppm", "0.9.0"),
-            ("rules_cpp_toolchain", "0.1.0"),
-            ("cpp_devtools", "0.1.0"),
-        ):
-            record = load(ROOT / "modules" / name / version / "metadata.json")
-            source = record["source"]
-            url = (self.sources / source["repo"]).resolve().as_uri()
-            pin = f'git("{url}", commit="{source["commit"]}")'
-            sep = ", " if name == "rules_cpp_toolchain" else ": "
-            text = text.replace(f'"{name}"{sep}"{version}"', f'"{name}"{sep}{pin}')
-        module.write_text(text)
-        self.buck("mod", "resolve")
-        self.buck("mod", "check")
-        self.buck("run", "//app:app")
-        self.assertTrue(self.buck("cpp", "compdb", "--target", "root//app:app"))
-        graph = self.buck("mod", "graph")
-        self.assertIn("toolchain cxx -> rules_cpp_toolchain@git.", graph)
-        self.assertNotIn("registry", graph)
-
     def test_candidate_validation(self):
         alt = self.work / "candidate"
         alt.mkdir()
