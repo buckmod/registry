@@ -7,6 +7,7 @@ _EL8 = "el8@2026.12.1-1"
 
 manifest = module(
     "demo",
+    platform = ["prelude", "toolchains"],
     deps = {"rules_cppm": "0.9.0"},
     dev_deps = {"cpp_devtools": "0.1.0"},
     toolchains = [clangup(

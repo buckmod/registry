@@ -23,7 +23,8 @@ publisher needs local Git checkouts of the package sources.
 
 Install Python 3.11 or newer, Git, [DotSlash](https://dotslash-cli.com/)
 and a local C++ toolchain. From this checkout, run the following commands
-with a new destination directory.
+with a new destination directory. The default uses Clang. The final
+command also requires an installed GCC on Linux.
 
 ```sh
 python3 -m tools.bootstrap ../demo
@@ -48,6 +49,28 @@ Use `.buckconfig.d/buckmod` to update the resolver itself.
 Libraries can select `toolchains//:asan` to follow the root project's
 address sanitizer setting. The [toolchains cell](examples/cpp/buck/toolchains/workspace.bzl)
 exports this alias so dependencies only need access to the shared toolchain.
+
+## Share a library through Git
+
+Choose a unique `module()` name such as `calc` in the library's
+`MODULE.bzl`. Keep the starter's `rules_cppm` dependency and
+`platform = ["prelude", "toolchains"]` declaration. The library's `PACKAGE` loads
+`@toolchains//:config.bzl` before it checks whether this is the root.
+Only the consuming root registers toolchains and developer tools.
+Commit the library after resolving and checking its lock.
+
+Add the following entry inside the consumer's `deps` dictionary. Use the
+library's actual name, Git URL and full commit.
+
+```python
+"calc": git("https://example.org/calc.git", commit = "<40-character commit>"),
+```
+
+Run `./buck2 mod resolve` and `./buck2 mod check`. In `app/BUCK`, change
+`//math:math` to `calc//math:math`. Keep `import math;` in the application
+and run `./buck2 run //app:app`. This exercises the library's build files
+and public target visibility as well as the lock. A local checkout can
+replace the Git source through a [root override](https://github.com/buckmod/buckmod/blob/main/docs/resolution.md#source-dependencies).
 
 ## Create a project from a shared snapshot
 
@@ -104,7 +127,7 @@ The default public URL is `http://127.0.0.1:8137`. Set `--base-url` when
 serving the output from a different location. Use `--output` to change the
 output directory. Serve only that directory.
 
-## Resolve and build
+## Resolve and build the local snapshot
 
 In another terminal, use the [example](examples/cpp/MODULE.bzl) with
 DotSlash, Python and a local Clang installation with libc++, LLD,
@@ -140,6 +163,10 @@ host registration, setting `[rules_cppm] compiler = gcc` in
 `.buckconfig.local` selects the installed GCC toolchain.
 
 ## Build for Linux with a pinned SDK
+
+Git workspaces can supply [explicit clangup release records](https://github.com/buckmod/buckmod/blob/main/docs/toolchains.md#use-direct-sources)
+and keep their Git rule pins. The examples in this section use the
+registry snapshot for both package versions and SDK metadata.
 
 On a Linux x86-64 glibc host, install the [SDK declaration](examples/linux-sdk.bzl)
 in the local example. It pairs the Clang 23.1.8 compiler with target
@@ -245,8 +272,10 @@ BUCKMOD_TEST_SDK=1 python3 -m unittest discover -s tests -p test_sdk.py -v
 ```
 
 Use `BUCKMOD_SOURCES` to override the parent of the Git checkouts.
-The tests start a temporary loopback server, record archive requests and
-repeat queries with the server stopped. The GCC option tests a compiler
+The Git tests build a standalone starter and import its public `math`
+target from a second workspace. The snapshot tests start a temporary
+loopback server, record archive requests and repeat queries with the
+server stopped. The GCC option tests a compiler
 switch with the existing lock. The R2 option downloads the pinned Linux
 x86-64 compiler and checks the compilation database for its path.
 The SDK option runs a native x86-64 generator for an ARM64 target and

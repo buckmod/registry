@@ -14,8 +14,7 @@ from tools.publish import ROOT
 
 
 class Bootstrap(test_registry.Workspace):
-    def test_git_cells(self):
-        self.project = self.work / "git-consumer"
+    def git_workspace(self, project):
         with (
             patch(
                 "tools.bootstrap.git_origin",
@@ -26,7 +25,11 @@ class Bootstrap(test_registry.Workspace):
                 side_effect=AssertionError("unexpected registry"),
             ),
         ):
-            bootstrap(self.project)
+            bootstrap(project)
+
+    def test_git_cells(self):
+        self.project = self.work / "git-consumer"
+        self.git_workspace(self.project)
         self.addCleanup(self.buck, "kill")
         cfg = self.project / ".buckconfig.d"
         self.assertEqual({p.name for p in cfg.iterdir()}, {"modules.lock", "buckmod"})
@@ -61,6 +64,57 @@ class Bootstrap(test_registry.Workspace):
         with self.assertRaisesRegex(ValueError, "registry-backed"):
             bootstrap(self.project, self.origin, update=True)
         self.assertEqual((cfg / "modules.lock").read_text(), lock)
+
+    def test_git_library(self):
+        library = self.work / "library"
+        self.git_workspace(library)
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", *args], cwd=library, text=True
+            ).strip()
+
+        git("init", "-q")
+        git("add", ".")
+        git(
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "Create a library from the starter",
+        )
+        revision = git("rev-parse", "HEAD")
+        self.project = self.work / "consumer"
+        self.git_workspace(self.project)
+        self.addCleanup(self.buck, "kill")
+        manifest = self.project / "MODULE.bzl"
+        manifest.write_text(
+            manifest.read_text()
+            .replace('"demo",', '"consumer",', 1)
+            .replace(
+                "deps = {",
+                f'deps = {{"demo": git("{library.as_uri()}", commit = "{revision}"), ',
+                1,
+            )
+        )
+        app = self.project / "app/BUCK"
+        app.write_text(app.read_text().replace("//math:math", "demo//math:math"))
+        # Removing the local provider ensures the app really imports the Git library.
+        shutil.rmtree(self.project / "math")
+        self.buck("mod", "resolve")
+        self.buck("mod", "check")
+        settings = configparser.ConfigParser(interpolation=None)
+        settings.read(self.project / ".buckconfig.d/modules.lock")
+        self.assertEqual(
+            set(settings["cell_mappings"]["demo"].split(",")),
+            {"prelude", "rules_cppm", "toolchains"},
+        )
+        self.buck("run", "//app:app")
+        if os.getenv("BUCKMOD_TEST_GCC"):
+            self.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
 
     def test_git_guards(self):
         project = self.work / "invalid"
