@@ -1,5 +1,6 @@
 """Create, update and rebuild an independent workspace."""
 
+import configparser
 import json
 import os
 import shutil
@@ -29,11 +30,22 @@ class Bootstrap(test_registry.Workspace):
         self.addCleanup(self.buck, "kill")
         cfg = self.project / ".buckconfig.d"
         self.assertEqual({p.name for p in cfg.iterdir()}, {"modules.lock", "buckmod"})
-        self.assertIn("buckmod = git", (cfg / "buckmod").read_text())
         lock = (cfg / "modules.lock").read_text()
-        self.assertNotIn("registry", lock)
-        for name in ("rules_cppm", "rules_cpp_toolchain", "cpp_devtools"):
-            self.assertIn(name + " = git", lock)
+        settings = configparser.ConfigParser(interpolation=None)
+        settings.read(
+            [self.project / ".buckconfig", cfg / "buckmod", cfg / "modules.lock"]
+        )
+        self.assertNotIn("registry", settings["cells"])
+        self.assertEqual(
+            dict(settings["external_cells"]),
+            {
+                "prelude": "bundled",
+                "buckmod": "git",
+                "rules_cppm": "git",
+                "rules_cpp_toolchain": "git",
+                "cpp_devtools": "git",
+            },
+        )
         self.buck("run", "//app:app")
         if os.getenv("BUCKMOD_TEST_GCC"):
             self.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
@@ -41,7 +53,7 @@ class Bootstrap(test_registry.Workspace):
         self.buck("mod", "resolve")
         self.assertEqual((cfg / "modules.lock").read_text(), lock)
         graph = self.buck("mod", "graph")
-        self.assertNotIn("registry", graph)
+        self.assertNotIn("registry@", graph)
         self.assertIn("toolchain cxx -> rules_cpp_toolchain@git.", graph)
         self.assertTrue(self.buck("cpp", "compdb", "--target", "root//app:app"))
         with self.assertRaises(FileExistsError):
