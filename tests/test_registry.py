@@ -44,6 +44,9 @@ class Workspace(unittest.TestCase):
 
         class Handler(SimpleHTTPRequestHandler):
             def do_GET(self):
+                if self.headers.get("User-Agent", "").startswith("Python-urllib/"):
+                    self.send_error(403, "Expected an application user agent")
+                    return
                 requests.append(self.path)
                 super().do_GET()
 

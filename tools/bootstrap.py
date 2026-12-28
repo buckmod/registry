@@ -10,9 +10,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import urlopen
 
 from tools.publish import ROOT, config, publish_file, unique
+from tools.transport import open_registry
 
 
 def discover(base, pair=None):
@@ -27,7 +27,7 @@ def discover(base, pair=None):
     if pair and not re.fullmatch("[a-f0-9]{64}", pair):
         raise ValueError("expected a SHA-256 pair digest")
     key = f"pairs/{pair}.json" if pair else "latest.json"
-    with urlopen(base + "/" + key, timeout=60) as response:
+    with open_registry(base + "/" + key, timeout=60) as response:
         data = response.read()
     digest = hashlib.sha256(data).hexdigest()
     if pair and pair != digest:
@@ -46,7 +46,7 @@ def discover(base, pair=None):
             or pin["url"] != f"{base}/{directory}/{sha}.tar.gz"
         ):
             raise ValueError("invalid pin for " + name)
-        with urlopen(pin["url"], timeout=60) as response:
+        with open_registry(pin["url"], timeout=60) as response:
             if hashlib.file_digest(response, "sha256").hexdigest() != sha:
                 raise ValueError(name + " digest mismatch")
     return digest, config(pins).encode()

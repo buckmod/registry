@@ -7,9 +7,9 @@ import os
 import re
 import tarfile
 from pathlib import Path
-from urllib.request import urlopen
 
 from tools.publish import check_releases, encode, load, unique
+from tools.transport import open_registry
 
 
 def digest(data):
@@ -67,7 +67,7 @@ def promote(bucket, base, directory, rollback=""):
             bucket.write(key, data, True)
         elif digest(before) != sha:
             raise ValueError(f"immutable object differs at {key}")
-        with urlopen(f"{base}/{key}", timeout=90) as response:
+        with open_registry(f"{base}/{key}", timeout=90) as response:
             data = response.read()
         if digest(data) != sha:
             raise ValueError(f"public digest mismatch for {key}")
