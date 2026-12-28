@@ -1,7 +1,15 @@
+import { readFile } from "node:fs/promises";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare, Response, convertV4MiniflareOptions } from "miniflare";
 
-export async function runtime(t) {
+export async function runtime(t, limits = {}) {
+  const config = JSON.parse(await readFile("wrangler.jsonc", "utf8"));
+  const ratelimits = Object.fromEntries(
+    config.ratelimits.map(({ name, namespace_id, simple }) => [
+      name,
+      { namespace_id, simple: { ...simple, limit: limits[name] ?? simple.limit } },
+    ]),
+  );
   const { publicKey, privateKey } = await generateKeyPair("RS256");
   const key = { ...(await exportJWK(publicKey)), kid: "test", alg: "RS256", use: "sig" };
   const issuer = "https://token.actions.githubusercontent.com";
@@ -9,7 +17,8 @@ export async function runtime(t) {
     convertV4MiniflareOptions({
       modules: true,
       scriptPath: ".wrangler/test/index.js",
-      compatibilityDate: "2026-12-01",
+      compatibilityDate: config.compatibility_date,
+      ratelimits,
       r2Buckets: ["BUCKET"],
       host: "127.0.0.1",
       outboundService(request) {

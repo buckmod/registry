@@ -55,9 +55,31 @@ concurrent writer that loses the state update may leave a staged event
 outside this chain. Include private events when backing up the bucket.
 
 Public GET and HEAD requests serve only `latest.json`, snapshots and package
-archives. The Worker reads the tip from object metadata with `no-store`.
-Content-addressed objects carry a one-year immutable cache policy. Physical
-deletion can break committed locks and requires separate incident handling.
+archives. Workers Cache keeps the tip for 30 seconds at the edge. Clients
+receive `Cache-Control: no-store`. After a publication or withdrawal, allow
+30 seconds for discovery to catch up or pin the returned snapshot digest
+directly. Content-addressed objects carry a one-year immutable cache policy.
+Physical deletion can break committed locks and requires separate incident
+handling. Writes and errors are never cached.
+
+## Control request costs
+
+[Workers Cache](https://developers.cloudflare.com/workers/cache/) serves
+hits before the Worker runs. They incur request charges but skip Worker CPU
+and R2 operations. For requests that reach the Worker, independent rate
+limit bindings allow 100 reads and 20 other requests per client IP per
+10 seconds at each location. Clients behind a shared IP share the budget.
+On HTTP 429, wait for the interval in `Retry-After` before trying again.
+Workers Logs samples 1% of invocations. The R2 event chain records every
+committed change independently of log sampling.
+
+Cloudflare [Workers spending limits](https://developers.cloudflare.com/workers/platform/spend-management/)
+apply to the whole account. Review the other Workers and current usage
+before setting a limit in Billing. A usage block can interrupt both
+publishing and downloads. It excludes subscription fees, R2 and log charges
+and enforcement can lag. Monitor these costs separately. Verify caching
+after deployment by fetching each public URL twice and checking for
+`CF-Cache-Status: HIT` on the second response at the same location.
 
 ## Verify and deploy
 

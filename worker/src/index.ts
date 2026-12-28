@@ -46,6 +46,7 @@ async function read(bucket: R2Bucket, request: Request, key: string) {
     "X-Content-Type-Options": "nosniff",
     ETag: object.httpEtag,
   });
+  if (latest) headers.set("Cloudflare-CDN-Cache-Control", "public, max-age=30, must-revalidate");
   if (request.headers.get("If-None-Match") === object.httpEtag) {
     if ("body" in object) await (object as R2ObjectBody).body.cancel();
     return new Response(null, { status: 304, headers });
@@ -258,6 +259,16 @@ async function route(request: Request, bucket: R2Bucket) {
 export default {
   async fetch(request, env) {
     try {
+      // Cache hits bypass the Worker. Limit origin reads and authenticated routes separately.
+      const readOnly = request.method === "GET" || request.method === "HEAD";
+      const limiter = readOnly ? env.READ_LIMIT : env.WRITE_LIMIT;
+      const key = request.headers.get("CF-Connecting-IP") || "unknown";
+      if (!(await limiter.limit({ key })).success) {
+        return Response.json(
+          { error: "too many requests" },
+          { status: 429, headers: { ...privateHeaders, "Retry-After": "10" } },
+        );
+      }
       return await route(request, env.BUCKET);
     } catch (error) {
       if (error instanceof Failure) {

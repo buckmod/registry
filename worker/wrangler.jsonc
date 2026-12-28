@@ -8,5 +8,10 @@
   "routes": [{ "pattern": "registry.buckmod.dev", "custom_domain": true }],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "buckmod-registry" }],
   "limits": { "cpu_ms": 300000 },
-  "observability": { "enabled": true }
+  "cache": { "enabled": true },
+  "ratelimits": [
+    { "name": "READ_LIMIT", "namespace_id": "3740645781", "simple": { "limit": 100, "period": 10 } },
+    { "name": "WRITE_LIMIT", "namespace_id": "3740645782", "simple": { "limit": 20, "period": 10 } }
+  ],
+  "observability": { "enabled": true, "head_sampling_rate": 0.01 }
 }

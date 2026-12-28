@@ -10,7 +10,7 @@ const pin = { sha256 };
 const reason = { reason: "incorrect metadata" };
 
 test("namespace, tag and workflow admission", async (t) => {
-  const { origin, sign, send, token } = await runtime(t);
+  const { origin, sign, send, token } = await runtime(t, { WRITE_LIMIT: 100 });
   for (const path of ["", "latest.json", "history.json", "v1/state", "private/state.json", key]) {
     assert.equal((await fetch(origin + "/" + path)).status, 404);
   }
@@ -59,7 +59,7 @@ test("namespace, tag and workflow admission", async (t) => {
 });
 
 test("first publication binds immutable IDs, even across withdrawal and rollback", async (t) => {
-  const { origin, sign, send, token, bucket } = await runtime(t);
+  const { origin, sign, send, token, bucket } = await runtime(t, { WRITE_LIMIT: 100 });
   const publish = "publish/buckmod/fmt/1";
   const withdraw = "withdraw/buckmod/fmt/1";
   const manual = await sign({ version: null });
@@ -95,6 +95,7 @@ test("first publication binds immutable IDs, even across withdrawal and rollback
   assert.equal(result.status, 200);
   const read = await fetch(origin + "/latest.json");
   assert.equal(read.headers.get("cache-control"), "no-store");
+  assert.equal(read.headers.get("cloudflare-cdn-cache-control"), "public, max-age=30, must-revalidate");
   assert.deepEqual(await read.json(), { schema: "buckmod.registry/v1", sha256: next.sha256 });
   const state = await (await bucket.get("private/state.json")).json();
   assert.equal((await fetch(origin + "/" + state.event)).status, 404);
@@ -161,4 +162,20 @@ test("namespace policy uses canonical logins and distinct numeric IDs", async ()
     assert(!owners.has(entry.github_id));
     owners.add(entry.github_id);
   }
+});
+
+test("read and write budgets are independent and rejected requests stay uncached", async (t) => {
+  const { origin } = await runtime(t, { READ_LIMIT: 2, WRITE_LIMIT: 1 });
+  const url = origin + "/latest.json";
+  assert.equal((await fetch(url)).status, 404);
+  assert.equal((await fetch(url, { method: "HEAD" })).status, 404);
+  const blocked = await fetch(url);
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("retry-after"), "10");
+  assert.equal(blocked.headers.get("cache-control"), "no-store");
+  const post = () => fetch(origin + "/v1/sdk", { method: "POST", body: "{}" });
+  const denied = await post();
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get("cache-control"), "no-store");
+  assert.equal((await post()).status, 429);
 });
