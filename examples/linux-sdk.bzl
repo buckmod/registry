@@ -8,9 +8,9 @@ _EL8 = "el8@2026.12.1-1"
 manifest = module(
     "demo",
     deps = {"rules_cppm": "0.9.0"},
-    dev_deps = {"cpp_devtools": "2"},
+    dev_deps = {"cpp_devtools": "0.1.0"},
     toolchains = [clangup(
-        rules = "2",
+        rules = "0.1.0",
         compiler = "clang@23.1.8-1",
         host = _X86,
         runtime = "libcxx@23.1.8-1",

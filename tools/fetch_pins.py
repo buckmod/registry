@@ -5,17 +5,17 @@ import re
 import subprocess
 from pathlib import Path
 
-from publish import ROOT, load
+from publish import ROOT, load, token
 
 
 def fetch(dest):
-    records = [load(ROOT / "bootstrap.json")]
-    records.extend(
-        load(path)["source"]
-        for path in sorted((ROOT / "modules").glob("*/*/metadata.json"))
-    )
+    records = [(load(ROOT / "bootstrap.json"), None)]
+    for path in sorted((ROOT / "modules").glob("*/*/metadata.json")):
+        record = load(path)
+        version = token(path.parent.name) if record.get("manifest") else None
+        records.append((record["source"], version))
     seen = set()
-    for source in records:
+    for source, version in records:
         if "url" in source:
             continue
         name, revision = source["repo"], source["commit"]
@@ -23,11 +23,12 @@ def fetch(dest):
             "[a-f0-9]{40}", revision
         ):
             raise ValueError(f"Invalid Git pin {name}@{revision}")
-        if (name, revision) in seen:
+        if (name, revision, version) in seen:
             continue
         repo = dest / name
         if not repo.exists():
             subprocess.run(["git", "init", "--bare", "--quiet", repo], check=True)
+        ref = f"refs/tags/v{version}" if version else revision
         # Buck2 fetches the commits from these mirrors in consumer tests.
         # A shallow boundary prevents a fresh downstream clone from using them.
         subprocess.run(
@@ -39,14 +40,16 @@ def fetch(dest):
                 *(["--unshallow"] if (repo / "shallow").exists() else []),
                 "--no-tags",
                 f"https://github.com/buckmod/{name}.git",
-                f"{revision}:refs/heads/pin-{revision}",
+                f"{ref}:{ref}" if version else f"{revision}:refs/heads/pin-{revision}",
             ],
             check=True,
         )
-        subprocess.run(
-            ["git", "-C", repo, "cat-file", "-e", revision + "^{commit}"], check=True
-        )
-        seen.add((name, revision))
+        actual = subprocess.check_output(
+            ["git", "-C", repo, "rev-parse", "--verify", ref + "^{commit}"], text=True
+        ).strip()
+        if actual != revision:
+            raise ValueError(f"{name} {ref} points to {actual}, expected {revision}")
+        seen.add((name, revision, version))
 
 
 if __name__ == "__main__":

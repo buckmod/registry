@@ -8,8 +8,8 @@ fetches each cell on first use.
 | Package | Workspace declaration | Source |
 | --- | --- | --- |
 | [rules_cppm](modules/rules_cppm/0.9.0/metadata.json) | Direct dependency | `rules_cppm/` |
-| [rules_cpp_toolchain](modules/rules_cpp_toolchain/2/metadata.json) | Root registration for `cxx` | `rules_cpp_toolchain/` |
-| [cpp_devtools](modules/cpp_devtools/2/metadata.json) | Root development dependency | `cpp_devtools/` |
+| [rules_cpp_toolchain](modules/rules_cpp_toolchain/0.1.0/metadata.json) | Root registration for `cxx` | `rules_cpp_toolchain/` |
+| [cpp_devtools](modules/cpp_devtools/0.1.0/metadata.json) | Root development dependency | `cpp_devtools/` |
 | [clang](artifacts/clang-23.1.8-1.json) | Optional compiler input | Official clangup release on R2 |
 | [libcxx](artifacts/libcxx-23.1.8-1.json) | Target runtime and sources | clangup binaries and matching LLVM sources |
 | [el7](artifacts/el7-2026.12.1-1.json), [el8](artifacts/el8-2026.12.1-1.json), [musl](artifacts/musl-2026.12.1-1.json) | Target sysroot | clangup target headers, libraries and ABI metadata |
@@ -22,7 +22,9 @@ publisher needs local Git checkouts of the package sources.
 ## Create a project from a shared snapshot
 
 Use a trusted registry and an installed DotSlash. From this checkout,
-set `REGISTRY_URL=https://dl.clangup.dev/registry`.
+set `REGISTRY_URL` to the HTTPS endpoint of a published snapshot.
+For local development, follow [Publish locally](#publish-locally) and use
+`http://127.0.0.1:8137`.
 The following command creates a new directory from [the starter](examples/cpp),
 downloads the matched archives, verifies their digests and resolves the lock.
 
@@ -279,9 +281,16 @@ selection until the next explicit update.
 
 ## Native packages
 
+Each official C++ package follows its own semantic version. Set the same
+version in `MODULE.bzl` and the registry path `modules/<name>/<version>/`.
+Tag the release commit as `v<version>` and pin its full
+commit ID in `source.commit`. For example, `rules_cpp_toolchain@0.1.0`
+uses `v0.1.0`. CI fetches the tag and verifies the commit before assembling
+the snapshot. Pushing a tag leaves the registry deployment unchanged.
+
 Set `"manifest": true` beside a pinned Git `source` to derive public
 metadata from its `MODULE.bzl`. The publisher checks the declared name
-and optional version against the release path. Keep dependencies as exact
+and version against the release path. Keep dependencies as exact
 versions for a published record. Source pins belong in consuming workspaces.
 The publisher excludes root policy, toolchain registrations and development
 dependencies. Use explicit metadata for third-party ports.

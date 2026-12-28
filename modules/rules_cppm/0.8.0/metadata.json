@@ -1,8 +1,0 @@
-{
-  "source": {
-    "repo": "rules_cppm",
-    "commit": "99c673f28721deeadbfb4112a2ff688addfec669",
-    "path": "rules"
-  },
-  "platform": ["prelude", "toolchains"]
-}

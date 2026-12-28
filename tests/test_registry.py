@@ -98,10 +98,14 @@ class Registry(Workspace):
         first = self.publish()
         index = self.index(first)
         self.assertEqual(load(self.dist / "latest.json"), first)
-        self.assertEqual(index["rules_cpp_toolchain@2"]["toolchain"], "cxx")
-        self.assertTrue(index["cpp_devtools@2"]["dev_only"])
+        self.assertEqual(index["rules_cpp_toolchain@0.1.0"]["toolchain"], "cxx")
+        self.assertTrue(index["cpp_devtools@0.1.0"]["dev_only"])
         self.assertIn("clang@23.1.8-1", index)
-        for name in ["rules_cppm@0.9.0", "rules_cpp_toolchain@2", "cpp_devtools@2"]:
+        for name in (
+            "rules_cppm@0.9.0",
+            "rules_cpp_toolchain@0.1.0",
+            "cpp_devtools@0.1.0",
+        ):
             entry = index[name]
             self.assertNotIn("source", entry)
             filename = self.dist / urlsplit(entry["url"]).path.lstrip("/")
@@ -122,7 +126,7 @@ class Registry(Workspace):
         self.assertEqual(self.index(second)["extra@1"], pin)
         self.assertEqual(self.index(first), index)
         for dep in ("missing", "cpp_devtools", "rules_cpp_toolchain"):
-            release.write_text(json.dumps({"source": pin, "deps": {dep: "1"}}))
+            release.write_text(json.dumps({"source": pin, "deps": {dep: "0.1.0"}}))
             with self.assertRaisesRegex(ValueError, dep):
                 self.publish(alternate)
             self.assertEqual(load(self.dist / "latest.json"), second)
@@ -160,13 +164,13 @@ class Registry(Workspace):
         candidate = self.work / "native"
         shutil.copytree(ROOT / "modules", candidate / "modules")
         shutil.copyfile(ROOT / "bootstrap.json", candidate / "bootstrap.json")
-        manifest = candidate / "modules/rules_cpp_toolchain/2/metadata.json"
+        manifest = candidate / "modules/rules_cpp_toolchain/0.1.0/metadata.json"
         record = load(manifest)
         manifest.write_text(json.dumps(record | {"deps": {"other": "1"}}))
         with self.assertRaisesRegex(ValueError, "no duplicate fields"):
             self.publish(candidate)
         manifest.write_text(json.dumps(record))
-        manifest.parent.rename(manifest.parent.with_name("3"))
+        manifest.parent.rename(manifest.parent.with_name("0.1.1"))
         with self.assertRaisesRegex(ValueError, "identity mismatch"):
             self.publish(candidate)
 
@@ -191,8 +195,8 @@ class Registry(Workspace):
         )
         for name, version in (
             ("rules_cppm", "0.9.0"),
-            ("rules_cpp_toolchain", "2"),
-            ("cpp_devtools", "2"),
+            ("rules_cpp_toolchain", "0.1.0"),
+            ("cpp_devtools", "0.1.0"),
         ):
             record = load(ROOT / "modules" / name / version / "metadata.json")
             source = record["source"]
@@ -364,7 +368,7 @@ class Registry(Workspace):
         module.write_text(
             module.read_text()
             .replace('deps = {"rules_cppm"', 'deps = {"calc":"1","rules_cppm"')
-            .replace('dev_deps = {"cpp_devtools": "2"},', "")
+            .replace('dev_deps = {"cpp_devtools": "0.1.0"},', "")
         )
         app = self.project / "app/BUCK"
         app.write_text(app.read_text().replace("//math:math", "calc//math:math"))
@@ -374,7 +378,7 @@ class Registry(Workspace):
         requests.clear()
         self.buck("run", "//app:app")
         self.assertIn(urlsplit(index["calc@1"]["url"]).path, requests)
-        self.assertNotIn(urlsplit(index["cpp_devtools@2"]["url"]).path, requests)
+        self.assertNotIn(urlsplit(index["cpp_devtools@0.1.0"]["url"]).path, requests)
 
     def test_workspace(self):
         server, requests = self.serve()
@@ -405,7 +409,7 @@ class Registry(Workspace):
         # The execution platform can load the rule cells through the root PACKAGE.
         rules = {
             urlsplit(index[key]["url"]).path
-            for key in ("rules_cppm@0.9.0", "rules_cpp_toolchain@2")
+            for key in ("rules_cppm@0.9.0", "rules_cpp_toolchain@0.1.0")
         }
         requests.clear()
         self.buck("mod", "check")
@@ -445,7 +449,7 @@ class Registry(Workspace):
         self.assertEqual(release["runtime"]["compiler"], "clang")
         self.assertEqual(requests, [])
         self.buck("cpp", "syntax", "--help")
-        self.assertEqual(requests, [urlsplit(index["cpp_devtools@2"]["url"]).path])
+        self.assertEqual(requests, [urlsplit(index["cpp_devtools@0.1.0"]["url"]).path])
         server.shutdown()
 
         # All remaining queries use the cached rule cells.

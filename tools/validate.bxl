@@ -15,7 +15,7 @@ def _check(ctx):
             continue
         if key in sources:
             module = sources[key]
-            if module.name != name or module.public.get("version", version) != version:
+            if module.name != name or module.public.get("version") != version:
                 fail(key + ": source manifest identity mismatch")
             metadata = {k: v for k, v in module.public.items() if k != "version"}
             if any([k in entry for k in metadata]):
