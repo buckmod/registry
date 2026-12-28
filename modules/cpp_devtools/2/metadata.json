@@ -1,0 +1,7 @@
+{
+  "manifest": true,
+  "source": {
+    "repo": "cpp_devtools",
+    "commit": "c7f87223288846dbf8b88f1e6dbfa2539c928eec"
+  }
+}

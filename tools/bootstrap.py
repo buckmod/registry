@@ -61,21 +61,12 @@ def refresh(project, settings):
         stage = Path(tmp)
         candidate = stage / "registry"
         candidate.write_bytes(settings)
-        output = stage / "modules.lock"
-        cmd = ["./buck2", "bxl"]
         previous = {f: f.read_bytes() if f.exists() else None for f in (registry, lock)}
         try:
             # Cell identities are needed before Buck2 processes BXL command options.
             os.replace(candidate, registry)
-            with output.open("wb") as file:
-                subprocess.run(
-                    [*cmd, "buckmod//mod.bxl:resolve"],
-                    cwd=project,
-                    check=True,
-                    stdout=file,
-                )
-            os.replace(output, lock)
-            subprocess.run([*cmd, "buckmod//mod.bxl:check"], cwd=project, check=True)
+            for command in ("resolve", "check"):
+                subprocess.run(["./buck2", "mod", command], cwd=project, check=True)
         except BaseException:
             for path, data in previous.items():
                 if data is None:

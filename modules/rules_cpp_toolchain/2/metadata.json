@@ -1,0 +1,7 @@
+{
+  "manifest": true,
+  "source": {
+    "repo": "rules_cpp_toolchain",
+    "commit": "674c3561be913c792e4afef424f9dda11f909868"
+  }
+}

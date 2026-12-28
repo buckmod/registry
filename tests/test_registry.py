@@ -12,6 +12,7 @@ import threading
 import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from tools.publish import ROOT, checkout, config, load, publish
@@ -78,7 +79,8 @@ class Workspace(unittest.TestCase):
         return json.loads(
             self.buck(
                 "bxl",
-                "cpp_devtools//" + name,
+                ("cxx_rules//" if name == "explain.bxl:explain" else "cpp_devtools//")
+                + name,
                 *flags,
                 "--",
                 "--target",
@@ -93,10 +95,10 @@ class Registry(Workspace):
         first = self.publish()
         index = self.index(first)
         self.assertEqual(load(self.dist / "latest.json"), first)
-        self.assertEqual(index["rules_cpp_toolchain@1"]["toolchain"], "cxx")
-        self.assertTrue(index["cpp_devtools@1"]["dev_only"])
+        self.assertEqual(index["rules_cpp_toolchain@2"]["toolchain"], "cxx")
+        self.assertTrue(index["cpp_devtools@2"]["dev_only"])
         self.assertIn("clang@23.1.8-1", index)
-        for name in ["rules_cppm@0.8.0", "rules_cpp_toolchain@1", "cpp_devtools@1"]:
+        for name in ["rules_cppm@0.9.0", "rules_cpp_toolchain@2", "cpp_devtools@2"]:
             entry = index[name]
             self.assertNotIn("source", entry)
             filename = self.dist / urlsplit(entry["url"]).path.lstrip("/")
@@ -121,6 +123,88 @@ class Registry(Workspace):
             with self.assertRaisesRegex(ValueError, dep):
                 self.publish(alternate)
             self.assertEqual(load(self.dist / "latest.json"), second)
+
+    def test_resolver_layout(self):
+        self.serve()
+        self.project = self.work / "moved"
+        shutil.copytree(ROOT / "examples/cpp", self.project)
+        self.addCleanup(self.buck, "kill")
+
+        def relocated(*args, **kwargs):
+            files = checkout(*args, **kwargs)
+            if not kwargs.get("bootstrap"):
+                return files
+            return {
+                name.replace("internal/", "private/"): (
+                    data.replace(b"//internal", b"//private"),
+                    mode,
+                )
+                for name, (data, mode) in files.items()
+            }
+
+        with patch("tools.publish.checkout", relocated):
+            pins = self.publish()
+        cfg = self.project / ".buckconfig.d"
+        cfg.mkdir()
+        (cfg / "registry").write_text(config(pins))
+        self.buck("mod", "resolve")
+        self.buck("mod", "check")
+        self.assertIn("rules_cppm", self.buck("mod", "graph"))
+        self.assertIn("rules_cppm", self.buck("mod", "explain", "rules_cppm"))
+
+    def test_native_metadata(self):
+        self.publish()
+        candidate = self.work / "native"
+        shutil.copytree(ROOT / "modules", candidate / "modules")
+        shutil.copyfile(ROOT / "bootstrap.json", candidate / "bootstrap.json")
+        manifest = candidate / "modules/rules_cpp_toolchain/2/metadata.json"
+        record = load(manifest)
+        manifest.write_text(json.dumps(record | {"deps": {"other": "1"}}))
+        with self.assertRaisesRegex(ValueError, "no duplicate fields"):
+            self.publish(candidate)
+        manifest.write_text(json.dumps(record))
+        manifest.parent.rename(manifest.parent.with_name("3"))
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            self.publish(candidate)
+
+    def test_git_cells(self):
+        self.serve()
+        pins = self.publish()
+        self.project = self.work / "git-consumer"
+        shutil.copytree(ROOT / "examples/cpp", self.project)
+        self.addCleanup(self.buck, "kill")
+        cfg = self.project / ".buckconfig"
+        cfg.write_text(
+            cfg.read_text()
+            .replace("registry = .buckmod/registry\n", "")
+            .replace("registry = archive\n", "")
+            .replace("root,registry", "root")
+            + "\n"
+            + config(pins).partition("[external_cell_registry]")[0]
+        )
+        module = self.project / "MODULE.bzl"
+        text = module.read_text().replace(
+            '"module", "toolchain"', '"git", "module", "toolchain"'
+        )
+        for name, version in (
+            ("rules_cppm", "0.9.0"),
+            ("rules_cpp_toolchain", "2"),
+            ("cpp_devtools", "2"),
+        ):
+            record = load(ROOT / "modules" / name / version / "metadata.json")
+            source = record["source"]
+            url = (self.sources / source["repo"]).resolve().as_uri()
+            pin = f'git("{url}", commit="{source["commit"]}")'
+            sep = ", " if name == "rules_cpp_toolchain" else ": "
+            text = text.replace(f'"{name}"{sep}"{version}"', f'"{name}"{sep}{pin}')
+        module.write_text(text)
+        self.buck("mod", "resolve")
+        self.buck("mod", "check")
+        self.buck("run", "//app:app")
+        self.assertTrue(self.buck("cpp", "compdb", "--target", "root//app:app"))
+        graph = self.buck("mod", "graph")
+        self.assertIn("toolchain cxx -> rules_cpp_toolchain@git.", graph)
+        self.assertNotIn("registry", graph)
 
     def test_candidate_validation(self):
         alt = self.work / "candidate"
@@ -260,7 +344,7 @@ class Registry(Workspace):
             json.dumps(
                 {
                     "source": source,
-                    "deps": {"rules_cppm": "0.8.0"},
+                    "deps": {"rules_cppm": "0.9.0"},
                     "platform": ["prelude", "toolchains"],
                 }
             )
@@ -277,7 +361,7 @@ class Registry(Workspace):
         module.write_text(
             module.read_text()
             .replace('deps = {"rules_cppm"', 'deps = {"calc":"1","rules_cppm"')
-            .replace('dev_deps = {"cpp_devtools": "1"},', "")
+            .replace('dev_deps = {"cpp_devtools": "2"},', "")
         )
         app = self.project / "app/BUCK"
         app.write_text(app.read_text().replace("//math:math", "calc//math:math"))
@@ -287,7 +371,7 @@ class Registry(Workspace):
         requests.clear()
         self.buck("run", "//app:app")
         self.assertIn(urlsplit(index["calc@1"]["url"]).path, requests)
-        self.assertNotIn(urlsplit(index["cpp_devtools@1"]["url"]).path, requests)
+        self.assertNotIn(urlsplit(index["cpp_devtools@2"]["url"]).path, requests)
 
     def test_workspace(self):
         server, requests = self.serve()
@@ -310,7 +394,7 @@ class Registry(Workspace):
         self.assertEqual(requests, [])
         self.buck("mod", "resolve")
         lock = (configs / "modules.lock").read_text()
-        self.assertIn("toolchains = prelude,root,rules_cpp_toolchain", lock)
+        self.assertIn("toolchains = cxx_rules=rules_cpp_toolchain,prelude,root", lock)
         self.assertIn("cpp_devtools = prelude,rules_cppm,toolchains", lock)
         self.assertCountEqual(
             requests, [urlsplit(pin["url"]).path for pin in pins.values()]
@@ -318,7 +402,7 @@ class Registry(Workspace):
         # The execution platform can load the rule cells through the root PACKAGE.
         rules = {
             urlsplit(index[key]["url"]).path
-            for key in ("rules_cppm@0.8.0", "rules_cpp_toolchain@1")
+            for key in ("rules_cppm@0.9.0", "rules_cpp_toolchain@2")
         }
         requests.clear()
         self.buck("mod", "check")
@@ -356,7 +440,9 @@ class Registry(Workspace):
         )
         self.assertEqual(release["settings"]["compilation_mode"], "opt")
         self.assertEqual(release["runtime"]["compiler"], "clang")
-        self.assertEqual(requests, [urlsplit(index["cpp_devtools@1"]["url"]).path])
+        self.assertEqual(requests, [])
+        self.buck("cpp", "syntax", "--help")
+        self.assertEqual(requests, [urlsplit(index["cpp_devtools@2"]["url"]).path])
         server.shutdown()
 
         # All remaining queries use the cached rule cells.

@@ -11,6 +11,29 @@ from tools.publish import ROOT
 
 
 class Bootstrap(test_registry.Workspace):
+    def test_refresh_source_dependency(self):
+        self.serve()
+        self.publish()
+        self.project = self.work / "project"
+        self.addCleanup(self.buck, "kill")
+        bootstrap(self.project, self.origin)
+        lib = self.project / "lib"
+        lib.mkdir()
+        (lib / "MODULE.bzl").write_text(
+            'load("@buckmod//:defs.bzl", "module")\nmanifest = module("lib")\n'
+        )
+        module = self.project / "MODULE.bzl"
+        module.write_text(
+            'load("@buckmod//:defs.bzl", "local")\n'
+            + module.read_text().replace(
+                'deps = {"rules_cppm"',
+                'overrides = {"lib": local("lib")}, deps = {"lib": "1", "rules_cppm"',
+            )
+        )
+        bootstrap(self.project, self.origin, update=True)
+        self.assertIn("lib@local", self.buck("mod", "graph"))
+        self.buck("mod", "check")
+
     def test_bootstrap(self):
         _, requests = self.serve()
         self.publish()

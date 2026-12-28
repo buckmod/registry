@@ -7,9 +7,9 @@ fetches each cell on first use.
 
 | Package | Workspace declaration | Source |
 | --- | --- | --- |
-| [rules_cppm](modules/rules_cppm/0.8.0/metadata.json) | Direct dependency | `rules_cppm/rules/` matching v0.8.0 |
-| [rules_cpp_toolchain](modules/rules_cpp_toolchain/1/metadata.json) | Root registration for `cxx` | `rules_cpp_toolchain/rules/` |
-| [cpp_devtools](modules/cpp_devtools/1/metadata.json) | Root development dependency | `cpp_devtools/bxl/` |
+| [rules_cppm](modules/rules_cppm/0.9.0/metadata.json) | Direct dependency | `rules_cppm/` |
+| [rules_cpp_toolchain](modules/rules_cpp_toolchain/2/metadata.json) | Root registration for `cxx` | `rules_cpp_toolchain/` |
+| [cpp_devtools](modules/cpp_devtools/2/metadata.json) | Root development dependency | `cpp_devtools/` |
 | [clang](artifacts/clang-23.1.8-1.json) | Optional compiler input | Official clangup release on R2 |
 | [libcxx](artifacts/libcxx-23.1.8-1.json) | Target runtime and sources | clangup binaries and matching LLVM sources |
 | [el7](artifacts/el7-2026.12.1-1.json), [el8](artifacts/el8-2026.12.1-1.json), [musl](artifacts/musl-2026.12.1-1.json) | Target sysroot | clangup target headers, libraries and ABI metadata |
@@ -22,7 +22,7 @@ publisher needs local Git checkouts of the package sources.
 ## Create a project from a shared snapshot
 
 Use a trusted registry and an installed DotSlash. From this checkout,
-set `REGISTRY_URL` to the published base URL ending in `/registry`.
+set `REGISTRY_URL=https://dl.clangup.dev/registry`.
 The following command creates a new directory from [the starter](examples/cpp),
 downloads the matched archives, verifies their digests and resolves the lock.
 
@@ -44,9 +44,10 @@ resolve the edited declaration, run the following from the registry checkout.
 python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL" --update
 ```
 
-Updates preserve project files. The helper installs the pins before
-starting Buck2, stages the lock outside `.buckconfig.d` and replaces it
-only after successful resolution. It restores the previous pair and lock
+Updates preserve project files. The helper installs the pins before running
+`./buck2 mod resolve` and `./buck2 mod check`. The workspace command handles
+both index records and direct sources. Use a resolver and project launcher
+that support these commands. It restores the previous pair and lock
 if the command or lock check fails. Avoid concurrent builds during an update.
 
 ## Publish locally
@@ -79,7 +80,8 @@ clang-scan-deps, clang-format and clang-tidy. The launcher pins a Buck2
 build supporting workspace commands, strict mappings and HTTP archive cells.
 The [root configuration](examples/cpp/.buckconfig) binds `mod` to the
 bootstrap resolver so it can create the first lock. The lock then makes
-the root's `cpp_devtools` development dependency available to `cpp`.
+the selected toolchain available to `cpp explain` and loads the root's
+`cpp_devtools` development dependency for editor and check commands.
 Run `./buck2 mod --help` or `./buck2 cpp --help` to list the commands.
 
 ```sh
@@ -215,7 +217,8 @@ The tests start a temporary loopback server, record archive requests and
 repeat queries with the server stopped. The GCC option tests a compiler
 switch with the existing lock. The R2 option downloads the pinned Linux
 x86-64 compiler and checks the compilation database for its path.
-The SDK option builds an `import std` consumer for all five prebuilt profiles.
+The SDK option runs a native x86-64 generator for an ARM64 target and
+builds an `import std` consumer for all five prebuilt profiles.
 It checks the ELF architecture with GNU `readelf`, verifies that Clang
 finds the selected runtime's `libc++.modules.json` and checks the compilation
 database for its `std.cppm`. The default tests resolve all profiles and
@@ -273,3 +276,17 @@ For rollback, dispatch the workflow with a previous pair digest in
 `rollback`. The job verifies the existing objects before switching
 discovery. Consumers that already committed a pair and lock retain their
 selection until the next explicit update.
+
+## Native packages
+
+Set `"manifest": true` beside a pinned Git `source` to derive public
+metadata from its `MODULE.bzl`. The publisher checks the declared name
+and optional version against the release path. Keep dependencies as exact
+versions for a published record. Source pins belong in consuming workspaces.
+The publisher excludes root policy, toolchain registrations and development
+dependencies. Use explicit metadata for third-party ports.
+
+The starter loads the C++ adapter as `@cxx_rules`. The same toolchain cell
+owns `cpp explain`. A shared Clang cache can set `portable_bmi = true`
+and `allow_cache_upload = true` in the `[cxx]` section. Execution platform
+labels and compiler options are independent.

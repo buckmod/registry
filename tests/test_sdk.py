@@ -75,6 +75,22 @@ class SDK(test_registry.Workspace):
                 name,
             )
 
+    def test_runtime_diagnostics(self):
+        self.resolve()
+        for mode, strategy in (
+            ("host", "prebuilt"),
+            ("arm", "prebuilt"),
+            ("custom", "source"),
+            ("msan", "msan"),
+        ):
+            report = self.bxl("explain.bxl:explain", mode=mode)
+            self.assertEqual(report["runtime"]["strategy"], strategy)
+            self.assertNotIn("artifact", report)
+            if strategy != "prebuilt":
+                self.assertIn("projected", report)
+            if strategy == "msan":
+                self.assertIn("seed", report)
+
     def test_incomplete(self):
         file = self.project / "MODULE.bzl"
         original = file.read_text()
@@ -97,6 +113,44 @@ class SDK(test_registry.Workspace):
             "import std;\nimport math;\nint main() {return std::abs(square(7)) != 49;}\n"
         )
         self.buck("run", "//app:app")
+        # The generator runs on the build host even when its output feeds ARM64.
+        gen = self.project / "gen"
+        gen.mkdir()
+        (gen / "BUCK").write_text(
+            'cxx_binary(name="codegen",srcs=["gen.cc"])\n'
+            'genrule(name="header",cmd="$(exe :codegen) > $OUT",out="generated.h")\n'
+            'cxx_binary(name="probe",srcs=["probe.cc"],headers={"generated.h":":header"},header_namespace="")\n'
+        )
+        (gen / "gen.cc").write_text(
+            "#include <cstdio>\n#ifndef __x86_64__\n#error wrong host\n#endif\n"
+            'int main(){std::puts("#define VALUE 42");}\n'
+        )
+        (gen / "probe.cc").write_text(
+            '#include "generated.h"\n#ifndef __aarch64__\n#error wrong target\n#endif\n'
+            "static_assert(VALUE == 42); int main() {}\n"
+        )
+        self.output("//gen:probe", "arm")
+        selection = self.project / ".buckconfig.local"
+        selection.unlink()
+        with self.assertRaisesRegex(AssertionError, "requires one host SDK"):
+            self.output("//gen:probe", "arm")
+        manifest = self.project / "MODULE.bzl"
+        original = manifest.read_text()
+        manifest.write_text(
+            "".join(
+                line
+                for line in original.splitlines(keepends=True)
+                if not any(f'"{key}": sdk(' in line for key in ("newer", "custom"))
+            )
+        )
+        self.resolve()
+        (gen / "gen.cc").write_text(
+            (gen / "gen.cc").read_text().replace("VALUE 42", "VALUE (6 * 7)")
+        )
+        self.output("//gen:probe", "arm")
+        manifest.write_text(original)
+        selection.write_text("[rules_cppm]\nhost_sdk = host\n")
+        self.resolve()
         driver = self.output("toolchains//:cxx_compiler", "host") / "bin/clang++"
         for mode in ("host", "newer", "arm", "musl", "arm_musl"):
             exe = self.output("//app:app", mode)

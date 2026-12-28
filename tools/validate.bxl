@@ -1,9 +1,11 @@
 """Check metadata using the same rules that will resolve this snapshot."""
 
 load("//:index.json", index = "value")
-load("//internal:validate.bzl", "bind_imports", "check_deps", "check_entry")
+load("//:sources.bzl", "sources")
+load("@buckmod//:validation.bzl", "bind_imports", "check_deps", "check_entry")
 
 def _check(ctx):
+    projected = {}
     for key, entry in index.items():
         name, _, version = key.partition("@")
         problem = check_deps({name: version})
@@ -11,6 +13,15 @@ def _check(ctx):
             fail(key + ": " + problem)
         if "artifacts" in entry:
             continue
+        if key in sources:
+            module = sources[key]
+            if module.name != name or module.public.get("version", version) != version:
+                fail(key + ": source manifest identity mismatch")
+            metadata = {k: v for k, v in module.public.items() if k != "version"}
+            if any([k in entry for k in metadata]):
+                fail(key + ": public metadata conflicts with source pin")
+            projected[key] = metadata
+            entry = entry | metadata
         problem = check_entry(entry, False)
         if problem:
             fail(key + ": " + problem)
@@ -32,5 +43,7 @@ def _check(ctx):
         result = bind_imports(name, dict(entry.get("deps", {})), imports, entry.get("rename", {}), entry.get("platform", []), outputs)
         if type(result) == "string":
             fail(key + ": " + result)
+
+    ctx.output.print_json(projected)
 
 check = bxl_main(impl = _check, cli_args = {})

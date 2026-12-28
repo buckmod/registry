@@ -1,4 +1,4 @@
-"""Fetch exactly the Git objects required to assemble a registry checkout."""
+"""Fetch pinned revisions into bare repositories that can also serve Git cells."""
 
 import argparse
 import re
@@ -28,16 +28,18 @@ def fetch(dest):
         repo = dest / name
         if not repo.exists():
             subprocess.run(["git", "init", "--bare", "--quiet", repo], check=True)
+        # Buck2 fetches the commits from these mirrors in consumer tests.
+        # A shallow boundary prevents a fresh downstream clone from using them.
         subprocess.run(
             [
                 "git",
                 "-C",
                 repo,
                 "fetch",
-                "--depth=1",
+                *(["--unshallow"] if (repo / "shallow").exists() else []),
                 "--no-tags",
                 f"https://github.com/buckmod/{name}.git",
-                revision,
+                f"{revision}:refs/heads/pin-{revision}",
             ],
             check=True,
         )

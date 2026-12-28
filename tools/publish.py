@@ -54,7 +54,15 @@ def checkout(sources, source, *, bootstrap=False):
         raise ValueError(f"expected a full commit for {repo.name}")
     if bootstrap:
         tree = commit
-        paths = ["defs.bzl", "extensions", "internal", "mod.bxl"]
+        paths = json.loads(
+            subprocess.check_output(
+                ["git", "-C", repo, "show", commit + ":bootstrap.json"]
+            )
+        )
+        if not isinstance(paths, list) or not paths or len(set(paths)) != len(paths):
+            raise ValueError("expected a list of unique resolver paths")
+        for path in paths:
+            token(path)
     elif source.get("path", ".") == ".":
         tree = commit
         paths = []
@@ -131,16 +139,48 @@ def validate_pin(pin):
             token(part)
 
 
-def validate_catalog(index, resolver):
+def validate_catalog(index, resolver, native):
     """Run the published validator in an isolated workspace before promotion."""
     buck = ROOT / "examples/cpp/buck2"
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        (work / ".buckconfig").write_text("[cells]\nroot = .\n")
+        cells = ["[cells]", "root = .", "buckmod = resolver"]
+        mappings = ["[cell_mappings]", "buckmod ="]
+        loads = []
+        records = []
+        for i, (key, files) in enumerate(sorted(native.items())):
+            cell = f"pkg{i}"
+            cells.append(f"{cell} = {cell}")
+            mappings.append(f"{cell} = buckmod")
+            for path, (data, _) in files.items():
+                if Path(path).is_absolute() or ".." in Path(path).parts:
+                    raise ValueError("invalid module source path")
+                out = work / cell / path
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(data)
+            loads.append(f'load("@{cell}//:MODULE.bzl", m{i} = "manifest")')
+            records.append(f'    "{key}": m{i},')
+        (work / "sources.bzl").write_text(
+            "\n".join(loads + ["sources = {", *records, "}", ""])
+        )
+        (work / ".buckconfig").write_text(
+            "\n".join(
+                cells
+                + mappings
+                + [
+                    "[buck2]",
+                    "strict_cell_mappings = true",
+                    "[cell_mappings]",
+                    "root = "
+                    + ",".join(["buckmod"] + [f"pkg{i}" for i in range(len(native))]),
+                    "",
+                ]
+            )
+        )
         (work / "index.json").write_bytes(encode(index))
         (work / "validate.bxl").write_bytes((ROOT / "tools/validate.bxl").read_bytes())
         for name, (data, _) in resolver.items():
-            path = work / name
+            path = work / "resolver" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         try:
@@ -154,6 +194,11 @@ def validate_catalog(index, resolver):
             )
             if result.returncode:
                 raise ValueError("invalid registry metadata: " + result.stderr)
+            public = json.loads(result.stdout, object_pairs_hook=unique)
+            if public.keys() != native.keys():
+                raise ValueError("incomplete module projections")
+            for key, metadata in public.items():
+                index[key].update(metadata)
         finally:
             subprocess.run(
                 [buck, "kill"], check=False, cwd=work, capture_output=True, timeout=30
@@ -235,11 +280,17 @@ def publish(root, sources, output, base_url):
         return {"url": f"{base_url}/{key}", "sha256": sha}
 
     index = {}
+    native = {}
     for path in sorted((root / "modules").glob("*/*/metadata.json")):
         name = token(path.parent.parent.name)
         version = token(path.parent.name)
         entry = load(path)
         source = entry.pop("source")
+        project = entry.pop("manifest", False)
+        if type(project) is not bool or (project and (entry or "url" in source)):
+            raise ValueError(
+                f"{path}: manifest packages require a Git source and no duplicate fields"
+            )
         if not entry.keys() <= {
             "deps",
             "dev_deps",
@@ -257,7 +308,12 @@ def publish(root, sources, output, base_url):
             validate_pin(source)
             pin = source
         else:
-            pin = archive(f"modules/{name}", checkout(sources, source))
+            files = checkout(sources, source)
+            if project:
+                if "MODULE.bzl" not in files:
+                    raise ValueError(f"{path}: missing MODULE.bzl")
+                native[f"{name}@{version}"] = files
+            pin = archive(f"modules/{name}", files)
         index[f"{name}@{version}"] = entry | pin
     for path in sorted((root / "artifacts").glob("*.json")):
         for key, entry in load(path).items():
@@ -267,7 +323,7 @@ def publish(root, sources, output, base_url):
                 validate_pin(pin)
             index[key] = entry
     resolver = checkout(sources, load(root / "bootstrap.json"), bootstrap=True)
-    validate_catalog(index, resolver)
+    validate_catalog(index, resolver, native)
     history = history_for(output)
     check_releases(history, index)
     pins = {
