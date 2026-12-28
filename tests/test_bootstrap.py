@@ -116,6 +116,41 @@ class Bootstrap(test_registry.Workspace):
         if os.getenv("BUCKMOD_TEST_GCC"):
             self.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
 
+    def test_starter_pins(self):
+        self.serve()
+        self.publish()
+        snapshot = self.work / "snapshot"
+        git = self.work / "git"
+        bootstrap(snapshot, self.origin)
+        self.git_workspace(git)
+        self.assertFalse((git / "versions.json").exists())
+        versions = json.loads((snapshot / "versions.json").read_text())
+
+        def lock(project):
+            config = configparser.ConfigParser(interpolation=None)
+            config.read(project / ".buckconfig.d/modules.lock")
+            return config
+
+        http_lock = lock(snapshot)
+        git_lock = lock(git)
+        self.assertEqual(dict(http_lock["buckmod_versions"]), versions)
+        self.assertEqual(
+            dict(git_lock["cell_mappings"]), dict(http_lock["cell_mappings"])
+        )
+        self.assertEqual(
+            git_lock["buckmod"]["toolchains"], http_lock["buckmod"]["toolchains"]
+        )
+        expected = {}
+        for name, version in versions.items():
+            metadata = ROOT / "modules" / name / version / "metadata.json"
+            source = json.loads(metadata.read_text())["source"]
+            expected[name] = "git." + source["commit"]
+            self.assertEqual(
+                git_lock["external_cell_" + name]["git_origin"],
+                (self.sources / source["repo"]).as_uri(),
+            )
+        self.assertEqual(dict(git_lock["buckmod_versions"]), expected)
+
     def test_git_guards(self):
         project = self.work / "invalid"
         with self.assertRaisesRegex(ValueError, "--registry"):

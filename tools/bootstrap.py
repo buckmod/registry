@@ -102,8 +102,9 @@ def git_settings():
     )
 
 
-def git_manifest():
-    def pin(package, version):
+def git_manifest(versions):
+    def pin(package):
+        version = token(versions[package])
         record = load(ROOT / "modules" / package / version / "metadata.json")
         origin, commit = git_source(record["source"])
         return f'git("{origin}", commit = "{commit}")'
@@ -113,9 +114,9 @@ def git_manifest():
 manifest = module(
     "demo",
     platform = ["prelude", "toolchains"],
-    deps = {{"rules_cppm": {pin("rules_cppm", "0.9.0")}}},
-    dev_deps = {{"cpp_devtools": {pin("cpp_devtools", "0.1.0")}}},
-    toolchains = [toolchain("rules_cpp_toolchain", {pin("rules_cpp_toolchain", "0.1.0")})],
+    deps = {{"rules_cppm": {pin("rules_cppm")}}},
+    dev_deps = {{"cpp_devtools": {pin("cpp_devtools")}}},
+    toolchains = [toolchain("rules_cpp_toolchain", {pin("rules_cpp_toolchain")})],
 )
 """
 
@@ -158,7 +159,9 @@ def bootstrap(project, base=None, pair=None, update=False):
                 directory = work / ".buckconfig.d"
                 directory.mkdir()
                 (directory / "buckmod").write_text(git_settings())
-                (work / "MODULE.bzl").write_text(git_manifest())
+                versions = work / "versions.json"
+                (work / "MODULE.bzl").write_text(git_manifest(load(versions)))
+                versions.unlink()
                 resolve(work)
             else:
                 refresh(work, settings)

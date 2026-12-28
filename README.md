@@ -7,9 +7,9 @@ packages into a lock. Buck2 fetches each cell on first use.
 
 | Package | Workspace declaration | Source |
 | --- | --- | --- |
-| [rules_cppm](modules/rules_cppm/0.9.0/metadata.json) | Direct dependency | `rules_cppm/` |
-| [rules_cpp_toolchain](modules/rules_cpp_toolchain/0.1.0/metadata.json) | Root registration for `cxx` | `rules_cpp_toolchain/` |
-| [cpp_devtools](modules/cpp_devtools/0.1.0/metadata.json) | Root development dependency | `cpp_devtools/` |
+| [rules_cppm](modules/rules_cppm) | Direct dependency | `rules_cppm/` |
+| [rules_cpp_toolchain](modules/rules_cpp_toolchain) | Root registration for `cxx` | `rules_cpp_toolchain/` |
+| [cpp_devtools](modules/cpp_devtools) | Root development dependency | `cpp_devtools/` |
 | [clang](artifacts/clang-23.1.8-1.json) | Optional compiler input | Official clangup release on R2 |
 | [libcxx](artifacts/libcxx-23.1.8-1.json) | Target runtime and sources | clangup binaries and matching LLVM sources |
 | [el7](artifacts/el7-2026.12.1-1.json), [el8](artifacts/el8-2026.12.1-1.json), [musl](artifacts/musl-2026.12.1-1.json) | Target sysroot | clangup target headers, libraries and ABI metadata |
@@ -35,9 +35,10 @@ cd ../demo
 ```
 
 Git is the default. Use `--git` to select it explicitly. The helper reads
-[bootstrap.json](bootstrap.json) and the three C++ package records in this
-checkout, pins their full Git commits and runs `./buck2 mod resolve` and
-`./buck2 mod check`. The project uses GitHub directly and needs no registry
+the resolver pin from [bootstrap.json](bootstrap.json). For each package
+in [versions.json](examples/cpp/versions.json), it finds the corresponding
+catalog record and writes its full Git commit directly into `MODULE.bzl`.
+The helper then runs `./buck2 mod resolve` and `./buck2 mod check`. The project uses GitHub directly and needs no registry
 service. The launcher downloads Buck2 separately through DotSlash.
 
 Commit the generated project, including `.buckconfig.d/buckmod`,
@@ -88,12 +89,16 @@ python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL"
 
 Record the printed pair digest. For a reviewed release add
 `--pair "$PAIR_SHA256"` to fetch that exact pair. Commit the launcher,
-project files, `.buckconfig.d/registry` and `.buckconfig.d/modules.lock`.
+project files, `versions.json`, `.buckconfig.d/registry` and
+`.buckconfig.d/modules.lock`.
 A fresh checkout builds with `./buck2 run //app:app`. Discovery runs only
 when you explicitly invoke the helper.
 
-Edit `MODULE.bzl` to change dependencies. To select a new snapshot and
-resolve the edited declaration, run the following from the registry checkout.
+Snapshot projects load their three C++ package versions from
+`versions.json`. Edit that file to change the selected versions and
+`MODULE.bzl` to add other dependencies. The selected snapshot must
+contain the requested versions. To change snapshots and resolve the
+edited declaration, run the following from the registry checkout.
 
 ```sh
 python3 -m tools.bootstrap ../demo --registry "$REGISTRY_URL" --update
@@ -226,6 +231,18 @@ findings from a failed Buck2 command. Use `check.bxl:fmt` or
 `check.bxl:lint` for an individual report.
 
 ## Maintain the index
+
+[versions.json](examples/cpp/versions.json) selects the starter packages
+for Git, HTTP, the pinned Clang example and the Linux SDK example. To
+upgrade a package, add its release record and change the selection here.
+Run the bootstrap tests to compare Git commits, snapshot versions, toolchain
+roles and cell mappings. Existing projects keep their own pins during
+`--update`. The resolver revision lives in [bootstrap.json](bootstrap.json).
+
+When changing the starter, use the same reviewed Registry commit in the
+consumer workflows of `buckmod`, `rules_cpp_toolchain` and `cpp_devtools`.
+Keep their sibling checkouts aligned with the selected release records.
+Each workflow tests its own working tree against those pinned dependencies.
 
 Add a record at `modules/<name>/<version>/metadata.json`. Use a new
 version when changing a published package. The `source` object accepts

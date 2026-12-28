@@ -1,0 +1,5 @@
+{
+  "rules_cppm": "0.9.0",
+  "rules_cpp_toolchain": "0.1.0",
+  "cpp_devtools": "0.1.0"
+}
