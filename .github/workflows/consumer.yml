@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/buck2-cpp-starter
-          ref: 92af7452c9afaad1e86163a621c97abb7d7957ea # v0.2.0
+          ref: e5e79078f7d154e3dce9a54b6f34ab08d980bdf8 # v0.3.0
           path: pins/buck2-cpp-starter
           persist-credentials: false
       - name: Exercise the Worker, release lifecycle and locked starter
@@ -111,7 +111,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/buckmod
-          ref: b062017b563c638893790cce1a373b3d6c9e1be4 # v0.1.0
+          ref: e685926a469cfa0e8ed4ee3745aab48525fae5f7 # v0.2.0
           path: buckmod
           persist-credentials: false
       - name: Import an SDK or restore a published snapshot
