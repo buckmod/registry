@@ -100,7 +100,7 @@ test("namespace, tag and workflow admission", async (t) => {
     "3",
   );
   assert.equal((await send("publish/buckmod/fmt/2", token, pin)).status, 403);
-  assert.equal((await send("sdk", token, {})).status, 403);
+  assert.equal((await send("sdk", token, {})).status, 404);
   assert.equal((await send("rollback", token, pin)).status, 403);
 });
 
@@ -128,7 +128,7 @@ test("first publication binds immutable IDs, even across withdrawal and rollback
   const first = await send(publish, token, pin);
   assert.equal(first.status, 200);
   assert.deepEqual(await send(publish, token, pin), first);
-  assert.equal((await send(publish, token, { ...pin, dev_only: true })).status, 409);
+  assert.equal((await send(publish, token, { ...pin, platform: ["prelude"] })).status, 409);
   assert.equal((await send(publish, await sign({ sha: "b".repeat(40) }), pin)).status, 409);
   assert.equal((await send(withdraw, token, reason)).status, 403);
   assert.equal(
@@ -196,7 +196,7 @@ test("concurrent publishers retain both packages and protect dependencies", asyn
   for (const broken of [
     {},
     { "fmt@1": trusted },
-    { "buckmod/fmt@1": { ...trusted, dev_only: true } },
+    { "buckmod/fmt@1": { ...trusted, platform: ["toolchains"] } },
     { "buckmod/fmt@1": { ...trusted, url: "https://example.org/untrusted" } },
     { "buckmod/fmt@1": { ...trusted, sha256: "d".repeat(64) } },
     { "buckmod/fmt@1": trusted, "extra@1": trusted },
@@ -243,7 +243,7 @@ test("read and write budgets are independent and rejected requests stay uncached
   assert.equal(blocked.status, 429);
   assert.equal(blocked.headers.get("retry-after"), "10");
   assert.equal(blocked.headers.get("cache-control"), "no-store");
-  const post = () => fetch(origin + "/v1/sdk", { method: "POST", body: "{}" });
+  const post = () => fetch(origin + "/v1/rollback", { method: "POST", body: "{}" });
   const denied = await post();
   assert.equal(denied.status, 403);
   assert.equal(denied.headers.get("cache-control"), "no-store");

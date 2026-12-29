@@ -9,7 +9,6 @@ import {
   moduleEntry,
   packageName,
   record,
-  sdk,
   validateGraph,
   version,
 } from "./catalog";
@@ -116,7 +115,7 @@ async function change(
   ver: string,
 ) {
   requireThat(request.body, 400, "missing body");
-  const bytes = await bounded(request.body, op === "sdk" ? 512 << 10 : 64 << 10);
+  const bytes = await bounded(request.body, 64 << 10);
   const input: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   requireThat(record(input), 400, "expected an object");
   const { state, etag } = await stateOf(bucket);
@@ -134,17 +133,6 @@ async function change(
     target = input.sha256;
     active.clear();
     for (const key of await restore(bucket, target)) active.add(key);
-  } else if (op === "sdk") {
-    requireThat(who.admin, 403, "registry administrator required");
-    for (const [key, entry] of Object.entries(sdk(input))) {
-      requireThat(
-        !state.history[key] || JSON.stringify(state.history[key]) === JSON.stringify(entry),
-        409,
-        "SDK version is immutable",
-      );
-      state.history[key] = entry;
-      active.add(key);
-    }
   } else {
     checkOwner(state, who, pkg);
     if (op === "publish") {
@@ -237,7 +225,7 @@ async function route(request: Request, bucket: R2Bucket) {
       ? objectPath.exec(key.slice(prefix.length))
       : null;
   const changeMatch = changePath.exec(key);
-  const admin = key === "v1/sdk" || key === "v1/rollback";
+  const admin = key === "v1/rollback";
   requireThat(
     upload?.[2] || (request.method === "POST" && (changeMatch || admin)),
     404,

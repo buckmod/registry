@@ -2,8 +2,7 @@
 
 The Worker serves immutable snapshots to the Rust client through the
 [registry protocol](https://github.com/buckmod/buckmod/blob/main/docs/registry.md). The client selects a
-snapshot for each import. Buck2 records the selected packages and SDK
-metadata in the workspace lock. A locked build can fetch an archive
+snapshot for each import. Buck2 records the selected packages in the workspace lock. A locked build can fetch an archive
 directly even after the catalog changes. The Worker updates the shared
 catalog one release at a time.
 
@@ -22,7 +21,7 @@ A package workflow must run directly from `.github/workflows/publish.yml`.
 Tag pushes authorize the exact version in `refs/tags/v<version>`. Manual runs
 from `main` authorize availability changes for the same repository.
 Only the protected `registry-release` environment of the registry's
-`consumer.yml` workflow on `main` can import SDK records or roll back the
+`consumer.yml` workflow on `main` can roll back the
 catalog. Review the identity pins in [auth.ts](src/auth.ts) before moving
 the service repository.
 
@@ -34,7 +33,6 @@ the service repository.
 | `POST /v1/publish/<owner>/<package>/<version>` | Validate the public metadata, record the signed commit and derive the package URL |
 | `POST /v1/withdraw/<owner>/<package>/<version>` | Hide the release after checking reverse dependencies |
 | `POST /v1/restore/<owner>/<package>/<version>` | Make the original entry discoverable after checking dependencies |
-| `POST /v1/sdk` | Insert operator-verified clangup records |
 | `POST /v1/rollback` | Restore a previously published catalog by digest |
 
 The publishing client reads back its archive through the public route.
@@ -89,7 +87,7 @@ after deployment by fetching each public URL twice and checking for
 Use Node.js 22.19 or newer. Run `npm ci` and `npm run check` here. Wrangler
 builds a local bundle. Miniflare verifies the production JWT checks against
 a local signing key and temporary R2 storage. For the full test place
-Buckmod, the three C++ rule repositories and the starter beside the registry.
+Buckmod, both development packages and the starter beside the registry.
 Use the revisions and Linux tools in [CI](../.github/workflows/consumer.yml).
 Run `cargo build --locked --manifest-path ../../buckmod/cli/Cargo.toml`
 from this directory or set `BUCKMOD_CLI` to the binary's absolute path.
@@ -116,11 +114,10 @@ BUCKMOD_SOURCES="$(realpath ../..)" BUCKMOD_TEST_GCC=1 npm run check
    repository variable `REGISTRY_DEPLOY=true`. Namespace edits take effect
    on deployment. Package workflows need only GitHub OIDC.
 4. The consumer job tests Buckmod main by default. Set `BUCKMOD_TEST_REF`
-   to a reviewed revision for integration testing. The privileged SDK
-   importer uses its own pinned converter revision.
+   to a reviewed revision for integration testing.
 
 The configured [paid CPU limit](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)
 is 300,000 ms. Package bodies stream at up to 64 MiB. Module metadata is
-limited to 64 KiB, SDK requests to 512 KiB, snapshot TARs to 2 MiB and
+limited to 64 KiB, snapshot TARs to 2 MiB and
 the ledger to 4 MiB. Monitor ledger size, write contention and storage
 growth. The service currently has no per-namespace storage quota.

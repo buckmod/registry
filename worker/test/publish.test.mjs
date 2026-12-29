@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { glob, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { test } from "node:test";
@@ -11,13 +11,12 @@ test(
   async (t) => {
     const { origin, sign } = await runtime(t);
     const root = resolve(process.env.BUCKMOD || "../../buckmod");
-    const specs = JSON.parse(await readFile(root + "/examples/registry/versions.json"));
+    const fixtures = root + "/registry/tests/fixtures/modules";
     const tokens = { admin: await sign({ admin: true }) };
-    for (const [i, [name, ref]] of Object.entries(specs).entries()) {
-      const version = ref.split("@")[1];
-      const path =
-        root + "/registry/tests/fixtures/modules/" + name + "/" + version + "/metadata.json";
-      const { source } = JSON.parse(await readFile(path));
+    const files = await Array.fromAsync(glob("*/*/metadata.json", { cwd: fixtures }));
+    for (const [i, path] of files.sort().entries()) {
+      const [name, version] = path.split("/");
+      const { source } = JSON.parse(await readFile(resolve(fixtures, path)));
       const opts = { name, repoId: String(i + 100), version, sha: source.commit };
       tokens[name] = await sign(opts);
       tokens[name + "_manual"] = await sign({ ...opts, version: null });

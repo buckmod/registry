@@ -18,7 +18,7 @@ buckmod sync
 ./buck2 mod graph
 ```
 
-Commit `MODULE.bzl`, any shared version file and `.buckconfig.d/modules.lock`.
+Commit `MODULE.bzl` and `.buckconfig.d/modules.lock`.
 The project launcher includes the resolver. Other checkouts can build
 directly from the lock. Buck2 downloads package archives on first use.
 `buckmod sync --offline` reuses cached catalog metadata only.
@@ -66,7 +66,7 @@ repository IDs. The module declares `module("codec", version = "1.0.0")`.
 A consumer can give the dependency a different local name.
 
 ```python
-manifest = module("app", deps = {"wire": "acme/codec@1.0.0"})
+module("app", deps = {"wire": "acme/codec@1.0.0"})
 ```
 
 The equivalent interactive edit is `buckmod add acme/codec@1.0.0 --as wire`.
@@ -85,13 +85,9 @@ reserved for registry operators.
 
 | Operation | Input | Effect |
 |---|---|---|
-| `sdk` | One clangup component such as `clang@23.1.8-1` | Verify upstream manifests and add immutable SDK metadata |
 | `rollback` | SHA-256 of a previously committed snapshot | Restore its full discovery set and retain bindings and reserved versions |
 
-SDK selectors such as `clang@23.1.8-1` describe external toolchain inputs.
-Only the operator workflow can import them. The binaries stay at
-`dl.clangup.dev`. To initialize C++ support, publish `buckmod/rules_cppm`
-before `buckmod/rules_cpp_toolchain` and `buckmod/cpp_devtools`.
+The root workspace selects the compiler and runtime. The registry publishes toolchain rules and developer tools as independent source packages.
 
 See [Worker design and deployment](worker/README.md) for testing,
 configuration, limits and the publication protocol.

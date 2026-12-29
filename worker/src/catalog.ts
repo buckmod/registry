@@ -51,13 +51,7 @@ const reserved = new Set([
   "fbsource",
   "buck",
 ]);
-const fields = new Set([
-  "sha256",
-  "deps",
-  "platform",
-  "dev_only",
-  "toolchain",
-]);
+const fields = new Set(["sha256", "deps", "platform"]);
 
 export function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -73,13 +67,7 @@ function alias(name: unknown): name is string {
 }
 
 export function moduleEntry(pkg: string, entry: Record<string, unknown>, origin: string) {
-  const {
-    sha256,
-    deps = {},
-    platform = [],
-    dev_only = false,
-    toolchain,
-  } = entry;
+  const { sha256, deps = {}, platform = [] } = entry;
   requireThat(
     Object.keys(entry).every((k) => fields.has(k)) &&
       typeof sha256 === "string" &&
@@ -87,9 +75,7 @@ export function moduleEntry(pkg: string, entry: Record<string, unknown>, origin:
       record(deps) &&
       Array.isArray(platform) &&
       platform.every((k) => k === "prelude" || k === "toolchains") &&
-      new Set(platform).size === platform.length &&
-      typeof dev_only === "boolean" &&
-      (toolchain === undefined || (!dev_only && alias(toolchain))),
+      new Set(platform).size === platform.length,
     422,
     "invalid public module metadata",
   );
@@ -113,47 +99,11 @@ export function moduleEntry(pkg: string, entry: Record<string, unknown>, origin:
 export function validateGraph(index: Index) {
   for (const [id, entry] of Object.entries(index)) {
     for (const dep of Object.values(entry.deps ?? {})) {
-      const target = index[dep];
       requireThat(
-        target && !target.toolchain && !target.dev_only && !target.artifacts,
+        index[dep],
         409,
         id + " requires unavailable dependency " + dep,
       );
     }
   }
-}
-
-export function sdk(records: Record<string, unknown>): Index {
-  const result: Index = {};
-  for (const [name, entry] of Object.entries(records)) {
-    requireThat(
-      /^[a-z][a-z0-9_]*@[0-9]+(?:\.[0-9]+)*-[1-9][0-9]*$/.test(name) &&
-        record(entry) &&
-        Object.keys(entry).length === 1 &&
-        record(entry.artifacts) &&
-        Object.keys(entry.artifacts).length,
-      422,
-      "invalid SDK release",
-    );
-    for (const [target, pin] of Object.entries(entry.artifacts)) {
-      requireThat(
-        /^[a-zA-Z0-9_-]+$/.test(target) &&
-          record(pin) &&
-          record(pin.sdk) &&
-          typeof pin.sha256 === "string" &&
-          digest.test(pin.sha256) &&
-          pin.url ===
-            "https://dl.clangup.dev/releases/" +
-              name.replace("@", "/") +
-              "/targets/" +
-              target +
-              "/component.tar.zst",
-        422,
-        "invalid clangup artifact",
-      );
-    }
-    result[name] = entry;
-  }
-  requireThat(Object.keys(result).length, 422, "no SDK records");
-  return result;
 }

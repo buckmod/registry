@@ -126,7 +126,7 @@ export async function verifyLock(
   const reachable = new Set<string>(Object.values(input.deps ?? {}));
   for (const id of reachable) {
     const trusted = history[id];
-    requireThat(trusted && !trusted.artifacts, 409, "unavailable dependency " + id);
+    requireThat(trusted, 409, "unavailable dependency " + id);
     for (const next of Object.values(trusted.deps ?? {})) reachable.add(next);
   }
   for (const [id, entry] of Object.entries(doc.registry)) {
