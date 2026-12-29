@@ -106,7 +106,7 @@ export async function verifyLock(
     if (err instanceof Failure) throw err;
     throw new Failure(422, "invalid package archive or lock");
   });
-  const [owner, name] = pkg.split("/");
+  const [, name] = pkg.split("/");
   requireThat(
     record(doc) &&
       doc.schema === "buckmod.package/v1" &&
@@ -119,17 +119,7 @@ export async function verifyLock(
     422,
     "expected matching registry-only public lock",
   );
-  const qualify = (id: string) => (id.includes("/") ? id : owner + "/" + id);
   const { version: _, ...metadata } = doc.public;
-  if (Object.hasOwn(metadata, "deps")) {
-    requireThat(record(metadata.deps), 422, "invalid dependencies");
-    metadata.deps = Object.fromEntries(
-      Object.entries(metadata.deps).map(([alias, value]) => {
-        requireThat(typeof value === "string", 422, "expected exact registry versions");
-        return [alias, value.includes("@") ? value : qualify(alias + "@" + value)];
-      }),
-    );
-  }
   const { sha256: _digest, ...declared } = input;
   requireThat(equal(metadata, declared), 422, "metadata differs from archived lock");
 
@@ -139,8 +129,7 @@ export async function verifyLock(
     requireThat(trusted && !trusted.artifacts, 409, "unavailable dependency " + id);
     for (const next of Object.values(trusted.deps ?? {})) reachable.add(next);
   }
-  for (const [key, entry] of Object.entries(doc.registry)) {
-    const id = qualify(key);
+  for (const [id, entry] of Object.entries(doc.registry)) {
     requireThat(
       reachable.delete(id) && equal(history[id], entry),
       422,

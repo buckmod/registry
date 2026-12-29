@@ -5,9 +5,8 @@ import os
 import shutil
 
 from registry.protocol import discover, encode, load
-from registry.release import Client, prepare, ORIGIN
-from registry.protocol import digest
-from registry.publish import checkout, pack
+from registry.publish import checkout
+from registry.release import Client, prepare, prepare_files
 from registry.tests.test_registry import DATA, EXAMPLES, VERSIONS, Workspace
 from tools.bootstrap import bootstrap
 
@@ -28,6 +27,38 @@ def availability(name, operation):
     )
 
 
+def package(name, version, source):
+    pkg = "buckmod/" + name
+    if name == "rules_cppm":
+        return prepare(case.sources / name, pkg, version, source["commit"])
+
+    # Resolve the fixture against the loopback registry so that both the
+    # qualified dependency and its archive URL match the published record.
+    files = checkout(case.sources, source)
+    project = case.work / name
+    project.mkdir()
+    for path in [".buckconfig", "MODULE.bzl"]:
+        (project / path).write_bytes(files[path][0])
+    manifest = project / "MODULE.bzl"
+    spec = load(EXAMPLES / "versions.json")["rules_cppm"]
+    manifest.write_text(
+        manifest.read_text().replace(
+            '"rules_cppm": "' + VERSIONS["rules_cppm"] + '"',
+            '"rules_cppm": "' + spec + '"',
+        )
+    )
+    case.pin_resolver(project)
+    shutil.copy2(case.starter / "buck2", project / "buck2")
+    case.project = project
+    try:
+        bootstrap(project, case.origin)
+    finally:
+        case.buck("kill")
+    for path in ["MODULE.bzl", ".buckconfig.d/modules.lock"]:
+        files[path] = (project / path).read_bytes(), False
+    return prepare_files(files, pkg, version)
+
+
 try:
     sdk = {}
     for path in sorted((DATA / "artifacts").glob("*.json")):
@@ -36,16 +67,7 @@ try:
     for name, version in VERSIONS.items():
         source = load(DATA / "modules" / name / version / "metadata.json")["source"]
         pkg = "buckmod/" + name
-        data, entry = prepare(case.sources / name, pkg, version, source["commit"])
-        if entry.get("deps"):
-            # The loopback registry has a distinct origin. Publish a fixture
-            # whose trusted URLs refer to this test server.
-            files = checkout(case.sources, source)
-            path = ".buckconfig.d/modules.lock"
-            lock, mode = files[path]
-            files[path] = lock.replace(ORIGIN.encode(), case.origin.encode()), mode
-            data = pack(files)
-            entry["sha256"] = digest(data)
+        data, entry = package(name, version, source)
         tip = as_actor(name).publish(pkg, version, data, entry)
         case.assertEqual(discover(case.origin)[0], tip["sha256"])
 

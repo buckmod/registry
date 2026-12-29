@@ -14,6 +14,9 @@ archived lock and checks it against the authenticated release request.
 Only this public record describes the package to consumers. The Worker verifies each
 reachable dependency against the stored package history and checks the
 active graph before committing the new snapshot. Publish dependencies first.
+Write full selectors such as `"fmt": "acme/fmt@1.0.0"` for every public
+dependency. The Worker checks these identities directly against the archived
+lock, including dependencies from the same owner.
 The Worker reads the lock as data and never evaluates repository code.
 
 ## Register a namespace

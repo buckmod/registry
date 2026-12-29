@@ -117,6 +117,8 @@ test("first publication binds immutable IDs, even across withdrawal and rollback
     { url: "https://example.org/" },
     { artifacts: {} },
     { deps: { x: "1" } },
+    { tags: { testing: "inline" } },
+    { use_repo: { testing: ["adapter"] } },
     { deps: { x: "a/fmt@1" }, rename: { x: "root" } },
     { platform: ["root"] },
   ]) {
@@ -193,6 +195,7 @@ test("concurrent publishers retain both packages and protect dependencies", asyn
   const jwt = await sign({ name: "bar", repoId: "102", version: "2" });
   for (const broken of [
     {},
+    { "fmt@1": trusted },
     { "buckmod/fmt@1": { ...trusted, dev_only: true } },
     { "buckmod/fmt@1": { ...trusted, url: "https://example.org/untrusted" } },
     { "buckmod/fmt@1": { ...trusted, sha256: "d".repeat(64) } },
@@ -202,6 +205,9 @@ test("concurrent publishers retain both packages and protect dependencies", asyn
     await send("objects/" + bad.key, jwt, bad.body);
     assert.equal((await send("publish/buckmod/bar/2", jwt, bad.pin)).status, 422);
   }
+  const short = archive("bar", "2", { deps: { x: "1" } }, { "buckmod/fmt@1": trusted });
+  await send("objects/" + short.key, jwt, short.body);
+  assert.equal((await send("publish/buckmod/bar/2", jwt, { ...short.pin, ...metadata })).status, 422);
   const ok = archive("bar", "2", metadata, { "buckmod/fmt@1": trusted });
   await send("objects/" + ok.key, jwt, ok.body);
   const release = await send("publish/buckmod/bar/2", jwt, ok.pin);

@@ -58,8 +58,6 @@ const fields = new Set([
   "platform",
   "dev_only",
   "toolchain",
-  "tags",
-  "use_repo",
   "rename",
 ]);
 
@@ -83,8 +81,6 @@ export function moduleEntry(pkg: string, entry: Record<string, unknown>, origin:
     platform = [],
     dev_only = false,
     toolchain,
-    tags = {},
-    use_repo = {},
     rename = {},
   } = entry;
   requireThat(
@@ -97,8 +93,6 @@ export function moduleEntry(pkg: string, entry: Record<string, unknown>, origin:
       new Set(platform).size === platform.length &&
       typeof dev_only === "boolean" &&
       (toolchain === undefined || (!dev_only && alias(toolchain))) &&
-      record(tags) &&
-      record(use_repo) &&
       record(rename),
     422,
     "invalid public module metadata",
@@ -113,13 +107,6 @@ export function moduleEntry(pkg: string, entry: Record<string, unknown>, origin:
       422,
       "expected a qualified dependency on another package",
     );
-  }
-  for (const [hook, imports] of Object.entries(use_repo)) {
-    requireThat(alias(hook) && Array.isArray(imports), 422, "invalid extension import");
-    for (const name of imports) {
-      requireThat(alias(name) && !names.has(name), 422, "duplicate extension import");
-      names.add(name);
-    }
   }
   requireThat(
     Object.keys(rename).every((k) => names.has(k)),
