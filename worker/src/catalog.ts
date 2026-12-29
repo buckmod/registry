@@ -41,7 +41,6 @@ const release = new RegExp("^" + packageName + "@" + version + "$");
 const reserved = new Set([
   "root",
   "buckmod",
-  "registry",
   "prelude",
   "toolchains",
   "none",

@@ -91,7 +91,10 @@ Use the revisions and Linux tools in [CI](../.github/workflows/consumer.yml).
 Run `cargo build --locked --manifest-path ../../buckmod/cli/Cargo.toml`
 from this directory or set `BUCKMOD_CLI` to the binary's absolute path.
 The contract test reads `tests/metadata.json` from the same Buckmod checkout
-as the publisher and resolver.
+as the publisher and resolver. The lifecycle test uses the Rust client
+to refresh a separate workspace after publication, withdrawal and restoration.
+The consumer keeps its original lock and builds against the archived packages
+while they are withdrawn.
 
 ```sh
 BUCKMOD_SOURCES="$(realpath ../..)" BUCKMOD_TEST_GCC=1 npm run check

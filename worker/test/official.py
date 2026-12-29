@@ -3,9 +3,10 @@
 import json
 import os
 import shutil
+import subprocess
 
-from registry.protocol import discover, encode, load
-from registry.publish import checkout
+from registry import encode, load
+from registry.archive import checkout
 from registry.release import Client, prepare, prepare_files
 from registry.tests.test_registry import DATA, EXAMPLES, VERSIONS, Workspace, sync
 
@@ -34,21 +35,17 @@ def package(name, version, source):
     # Resolve the fixture against the loopback registry so that both the
     # qualified dependency and its archive URL match the published record.
     files = checkout(case.sources, source)
-    project = case.work / name
-    project.mkdir()
-    shutil.copy2(case.starter / ".buckconfig", project / ".buckconfig")
-    (project / "MODULE.bzl").write_bytes(files["MODULE.bzl"][0])
+    project = case.workspace(case.work / name)
     manifest = project / "MODULE.bzl"
     spec = load(EXAMPLES / "versions.json")["rules_cppm"]
     manifest.write_text(
-        manifest.read_text().replace(
+        files["MODULE.bzl"][0]
+        .decode()
+        .replace(
             '"rules_cppm": "' + VERSIONS["rules_cppm"] + '"',
             '"rules_cppm": "' + spec + '"',
         )
     )
-    shutil.copy2(case.starter / "buck2", project / "buck2")
-    if os.getenv("BUCK2"):
-        (project / "buck2").write_text('#!/bin/sh\nexec "$BUCK2" "$@"\n')
     case.project = project
     try:
         sync(project, case.origin)
@@ -60,6 +57,12 @@ def package(name, version, source):
 
 
 try:
+    # An empty project can sync the live index even when all packages are withdrawn.
+    probe = case.workspace(case.work / "probe")
+    (probe / "MODULE.bzl").write_text(
+        'load("@buckmod//:defs.bzl", "module")\nmanifest = module("probe")\n'
+    )
+    case.addCleanup(subprocess.run, ["./buck2", "kill"], cwd=probe, check=False)
     sdk = {}
     for path in sorted((DATA / "artifacts").glob("*.json")):
         sdk.update(load(path))
@@ -69,7 +72,7 @@ try:
         pkg = "buckmod/" + name
         data, entry = package(name, version, source)
         tip = as_actor(name).publish(pkg, version, data, entry)
-        case.assertEqual(discover(case.origin)[0], tip["sha256"])
+        case.assertEqual(sync(probe, case.origin), tip["sha256"])
 
     case.project = case.work / "consumer"
     case.copy_project(case.project)
@@ -86,7 +89,7 @@ try:
         availability("rules_cppm", "withdraw")
     for name in reversed(VERSIONS):
         availability(name, "withdraw")
-    case.assertNotEqual(discover(case.origin)[0], tip["sha256"])
+    case.assertNotEqual(sync(probe, case.origin), tip["sha256"])
     case.buck("kill")
     case.buck("run", "//app:app")
     case.buck("bxl", "syntax", "--", "--help")
@@ -94,7 +97,7 @@ try:
         case.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
     for name in VERSIONS:
         availability(name, "restore")
-    case.assertEqual(discover(case.origin)[0], tip["sha256"])
+    case.assertEqual(sync(probe, case.origin), tip["sha256"])
     print("Built locked starter after withdrawal")
 finally:
     case.doCleanups()

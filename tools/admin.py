@@ -4,13 +4,14 @@ import json
 import os
 import re
 
-from registry.protocol import encode
 from registry.release import ORIGIN, Client, actions_token
 from tools.clangup_index import build_index
 
 
 def submit(operation, payload):
-    result = Client(ORIGIN, actions_token).request(operation, encode(payload))
+    result = Client(ORIGIN, actions_token).request(
+        operation, json.dumps(payload).encode()
+    )
     print(json.dumps(result, sort_keys=True))
 
 
