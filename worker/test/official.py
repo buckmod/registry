@@ -7,8 +7,7 @@ import shutil
 from registry.protocol import discover, encode, load
 from registry.publish import checkout
 from registry.release import Client, prepare, prepare_files
-from registry.tests.test_registry import DATA, EXAMPLES, VERSIONS, Workspace
-from tools.bootstrap import bootstrap
+from registry.tests.test_registry import DATA, EXAMPLES, VERSIONS, Workspace, sync
 
 tokens = json.loads(os.environ["TEST_TOKENS"])
 case = Workspace()
@@ -52,7 +51,7 @@ def package(name, version, source):
         (project / "buck2").write_text('#!/bin/sh\nexec "$BUCK2" "$@"\n')
     case.project = project
     try:
-        bootstrap(project, case.origin)
+        sync(project, case.origin)
     finally:
         case.buck("kill")
     for path in ["MODULE.bzl", ".buckconfig.d/modules.lock"]:
@@ -76,7 +75,7 @@ try:
     case.copy_project(case.project)
     shutil.copyfile(EXAMPLES / "versions.json", case.project / "versions.json")
     case.addCleanup(case.buck, "kill")
-    case.assertEqual(bootstrap(case.project, case.origin), tip["sha256"])
+    case.assertEqual(sync(case.project, case.origin), tip["sha256"])
     lock = (case.project / ".buckconfig.d/modules.lock").read_text()
     case.assertIn("rules_cppm=_bmr_buckmod__rules_cppm", lock)
     case.assertEqual(lock.count("[external_cell__bmr_buckmod__rules_cppm]"), 1)

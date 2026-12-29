@@ -88,6 +88,10 @@ builds a local bundle. Miniflare verifies the production JWT checks against
 a local signing key and temporary R2 storage. For the full test place
 Buckmod, the three C++ rule repositories and the starter beside the registry.
 Use the revisions and Linux tools in [CI](../.github/workflows/consumer.yml).
+Run `cargo build --locked --manifest-path ../../buckmod/cli/Cargo.toml`
+from this directory or set `BUCKMOD_CLI` to the binary's absolute path.
+The contract test reads `tests/metadata.json` from the same Buckmod checkout
+as the publisher and resolver.
 
 ```sh
 BUCKMOD_SOURCES="$(realpath ../..)" BUCKMOD_TEST_GCC=1 npm run check

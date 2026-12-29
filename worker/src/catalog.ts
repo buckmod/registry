@@ -1,9 +1,9 @@
 export class Failure extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
+  public status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 
@@ -58,7 +58,6 @@ const fields = new Set([
   "platform",
   "dev_only",
   "toolchain",
-  "rename",
 ]);
 
 export function record(value: unknown): value is Record<string, unknown> {
@@ -70,7 +69,7 @@ function alias(name: unknown): name is string {
     typeof name === "string" &&
     /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name) &&
     !reserved.has(name) &&
-    !/^_(bmr|cmd)_/.test(name)
+    !name.startsWith("_bmr_")
   );
 }
 
@@ -81,7 +80,6 @@ export function moduleEntry(pkg: string, entry: Record<string, unknown>, origin:
     platform = [],
     dev_only = false,
     toolchain,
-    rename = {},
   } = entry;
   requireThat(
     Object.keys(entry).every((k) => fields.has(k)) &&
@@ -92,8 +90,7 @@ export function moduleEntry(pkg: string, entry: Record<string, unknown>, origin:
       platform.every((k) => k === "prelude" || k === "toolchains") &&
       new Set(platform).size === platform.length &&
       typeof dev_only === "boolean" &&
-      (toolchain === undefined || (!dev_only && alias(toolchain))) &&
-      record(rename),
+      (toolchain === undefined || (!dev_only && alias(toolchain))),
     422,
     "invalid public module metadata",
   );
@@ -108,20 +105,8 @@ export function moduleEntry(pkg: string, entry: Record<string, unknown>, origin:
       "expected a qualified dependency on another package",
     );
   }
-  requireThat(
-    Object.keys(rename).every((k) => names.has(k)),
-    422,
-    "undeclared alias",
-  );
-  const visible = new Set([pkg.split("/")[1]]);
   for (const name of names) {
-    const local = Object.hasOwn(rename, name) ? rename[name] : name;
-    requireThat(
-      alias(name) && alias(local) && !visible.has(local),
-      422,
-      "invalid or duplicate alias",
-    );
-    visible.add(local);
+    requireThat(alias(name) && name !== pkg.split("/")[1], 422, "invalid dependency alias");
   }
   return { ...entry, url: origin + "/modules/" + pkg + "/" + sha256 + ".tar.gz" };
 }

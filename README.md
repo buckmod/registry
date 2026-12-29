@@ -51,10 +51,11 @@ A consumer can give the dependency a different local name.
 manifest = module("app", deps = {"wire": "acme/codec@1.0.0"})
 ```
 
-Use `wire//:codec` in BUCK files. [Import the selected records](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#select-a-registry)
-with the Buckmod client. Commit the declaration and lock.
-The HTTP client verifies the snapshot during import. Buck2 replays exact
-records from the lock. Repeat the import when adding a missing release.
+Run [`buckmod sync`](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#select-a-registry)
+from the project root. The client verifies the catalog and Buck2 locks the
+required records, including public transitive dependencies. Commit the
+declaration and lock. Use `wire//:codec` in BUCK files. Repeat the import
+when adding a missing release.
 
 Run the package's workflow manually on `main` to withdraw or restore a version.
 Supply a reason. A withdrawal that would break another listed package fails.
