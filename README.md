@@ -5,6 +5,24 @@ organizations publish modules from their own repositories. Git records the
 [namespace policy](namespaces.json) and service implementation. The Worker
 stores package bindings, immutable releases and catalog history in a private R2 bucket.
 
+## Use the registry
+
+Start from a [Buckmod workspace](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#select-a-registry).
+The optional [Rust client](https://github.com/buckmod/buckmod/blob/main/docs/cli.md)
+defaults to this service. For a manually edited manifest, run these commands
+at the project root.
+
+```sh
+buckmod sync
+./buck2 mod check
+./buck2 mod graph
+```
+
+Commit `MODULE.bzl`, any shared version file and `.buckconfig.d/modules.lock`.
+The project launcher includes the resolver. Other checkouts can build
+directly from the lock. Buck2 downloads package archives on first use.
+`buckmod sync --offline` reuses cached catalog metadata only.
+
 ## Publish a source package
 
 Commit `.buckconfig.d/modules.lock` with the release and run `./buck2 mod check`
@@ -51,11 +69,8 @@ A consumer can give the dependency a different local name.
 manifest = module("app", deps = {"wire": "acme/codec@1.0.0"})
 ```
 
-Run [`buckmod sync`](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#select-a-registry)
-from the project root. The client verifies the catalog and Buck2 locks the
-required records, including public transitive dependencies. Commit the
-declaration and lock. Use `wire//:codec` in BUCK files. Repeat the import
-when adding a missing release.
+The equivalent interactive edit is `buckmod add acme/codec@1.0.0 --as wire`.
+Accepting it resolves and verifies the new graph. Use `wire//:codec` in BUCK files.
 
 Run the package's workflow manually on `main` to withdraw or restore a version.
 Supply a reason. A withdrawal that would break another listed package fails.

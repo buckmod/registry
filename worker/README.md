@@ -1,8 +1,11 @@
 # Registry Worker
 
-The public [Buckmod protocol](https://github.com/buckmod/buckmod/blob/main/docs/registry.md)
-lets each project pin a catalog independently. The Worker owns the shared
-catalog so a package publisher only submits one release at a time.
+The Worker serves immutable snapshots to the Rust client through the
+[registry protocol](https://github.com/buckmod/buckmod/blob/main/docs/registry.md). The client selects a
+snapshot for each import. Buck2 records the selected packages and SDK
+metadata in the workspace lock. A locked build can fetch an archive
+directly even after the catalog changes. The Worker updates the shared
+catalog one release at a time.
 
 ## Identity and authority
 
