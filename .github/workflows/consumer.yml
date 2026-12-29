@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: buckmod/buck2-cpp-starter
-          ref: e5e79078f7d154e3dce9a54b6f34ab08d980bdf8 # v0.3.0
+          ref: 66f08ff4bf9f92ee944958d9f114df3f9b149de0 # v0.4.0
           path: pins/buck2-cpp-starter
           persist-credentials: false
       - name: Exercise the Worker, release lifecycle and locked starter

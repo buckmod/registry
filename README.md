@@ -8,7 +8,7 @@ stores package bindings, immutable releases and catalog history in a private R2 
 ## Publish a source package
 
 Commit `.buckconfig.d/modules.lock` with the release and run `./buck2 mod check`
-before tagging. The pinned resolver verifies the entire workspace lock.
+before tagging. The bundled resolver verifies the entire workspace lock.
 The Worker reads the `buckmod.package/v1` record on the second line of the
 archived lock and checks it against the authenticated release request.
 Only this public record describes the package to consumers. The Worker verifies each
@@ -52,7 +52,7 @@ manifest = module("app", deps = {"wire": "acme/codec@1.0.0"})
 ```
 
 Use `wire//:codec` in BUCK files. [Import the selected records](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#select-a-registry)
-with the Buckmod client. Commit the declaration, resolver pin and lock.
+with the Buckmod client. Commit the declaration and lock.
 The HTTP client verifies the snapshot during import. Buck2 replays exact
 records from the lock. Repeat the import when adding a missing release.
 

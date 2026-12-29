@@ -37,8 +37,8 @@ def package(name, version, source):
     files = checkout(case.sources, source)
     project = case.work / name
     project.mkdir()
-    for path in [".buckconfig", "MODULE.bzl"]:
-        (project / path).write_bytes(files[path][0])
+    shutil.copy2(case.starter / ".buckconfig", project / ".buckconfig")
+    (project / "MODULE.bzl").write_bytes(files["MODULE.bzl"][0])
     manifest = project / "MODULE.bzl"
     spec = load(EXAMPLES / "versions.json")["rules_cppm"]
     manifest.write_text(
@@ -47,8 +47,9 @@ def package(name, version, source):
             '"rules_cppm": "' + spec + '"',
         )
     )
-    case.pin_resolver(project)
     shutil.copy2(case.starter / "buck2", project / "buck2")
+    if os.getenv("BUCK2"):
+        (project / "buck2").write_text('#!/bin/sh\nexec "$BUCK2" "$@"\n')
     case.project = project
     try:
         bootstrap(project, case.origin)
@@ -74,7 +75,6 @@ try:
     case.project = case.work / "consumer"
     case.copy_project(case.project)
     shutil.copyfile(EXAMPLES / "versions.json", case.project / "versions.json")
-    case.pin_resolver(case.project)
     case.addCleanup(case.buck, "kill")
     case.assertEqual(bootstrap(case.project, case.origin), tip["sha256"])
     lock = (case.project / ".buckconfig.d/modules.lock").read_text()
@@ -90,7 +90,7 @@ try:
     case.assertNotEqual(discover(case.origin)[0], tip["sha256"])
     case.buck("kill")
     case.buck("run", "//app:app")
-    case.buck("cpp", "syntax", "--help")
+    case.buck("bxl", "syntax", "--", "--help")
     if os.getenv("BUCKMOD_TEST_GCC"):
         case.buck("run", "//app:app", "-c", "rules_cppm.compiler=gcc")
     for name in VERSIONS:
