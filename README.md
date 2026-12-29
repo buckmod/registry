@@ -5,6 +5,15 @@ organizations publish modules from their own repositories. Git records the
 [namespace policy](namespaces.json) and service implementation. The Worker
 stores package bindings, immutable releases and catalog history in a private R2 bucket.
 
+## Publish a source package
+
+Commit `.buckconfig.d/modules.lock` with the release and run `./buck2 mod check`
+before tagging. The Worker validates the public record in the uploaded
+USTAR archive against the authenticated release request. It verifies each
+reachable dependency against the stored package history and checks the
+active graph before committing the new snapshot. Publish dependencies first.
+The Worker reads the lock as data and never evaluates repository code.
+
 ## Register a namespace
 
 Send a pull request adding the lowercase GitHub login and its numeric account

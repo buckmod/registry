@@ -72,7 +72,7 @@ function alias(name: unknown): name is string {
     typeof name === "string" &&
     /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name) &&
     !reserved.has(name) &&
-    !/^_bmr?_/.test(name)
+    !/^_(bmr|cmd)_/.test(name)
   );
 }
 

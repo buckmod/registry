@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { gzipSync, gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { runtime } from "./runtime.mjs";
@@ -7,6 +8,51 @@ const sha256 = createHash("sha256").update("abc").digest("hex");
 const object = (pkg) => "modules/buckmod/" + pkg + "/" + sha256 + ".tar.gz";
 const key = object("fmt");
 const pin = { sha256 };
+function archive(name, version, metadata = {}, registry = {}) {
+  const doc = {
+    schema: "buckmod.package/v1",
+    name,
+    public: { version, ...metadata },
+    sources: [],
+    registry,
+  };
+  const data = Buffer.from("# test\n# buckmod.package " + JSON.stringify(doc) + "\n");
+  const tar = Buffer.alloc(1536 + Math.ceil(data.length / 512) * 512);
+  tar.write(".buckconfig.d/modules.lock");
+  tar.write(data.length.toString(8).padStart(11, "0"), 124);
+  tar.write("        0", 148);
+  tar.write("ustar", 257);
+  const sum = tar.reduce((s, b) => s + b, 0);
+  tar.write(sum.toString(8).padStart(6, "0"), 148);
+  data.copy(tar, 512);
+  const body = gzipSync(tar);
+  const sha256 = createHash("sha256").update(body).digest("hex");
+  return {
+    key: "modules/buckmod/" + name + "/" + sha256 + ".tar.gz",
+    body,
+    pin: { sha256, ...metadata },
+  };
+}
+
+test("reject ambiguous and incomplete package archives before binding an owner", async (t) => {
+  const { send, token, bucket } = await runtime(t, { WRITE_LIMIT: 100 });
+  const tar = gunzipSync(archive("fmt", "1").body);
+  const entry = tar.subarray(0, 1024);
+  for (const body of [
+    Buffer.from("invalid gzip"),
+    gzipSync(entry),
+    gzipSync(Buffer.concat([entry, tar])),
+    gzipSync(Buffer.concat([tar, tar])),
+    archive("other", "1").body,
+    archive("fmt", "2").body,
+  ]) {
+    const sha256 = createHash("sha256").update(body).digest("hex");
+    await send("objects/modules/buckmod/fmt/" + sha256 + ".tar.gz", token, body);
+    assert.equal((await send("publish/buckmod/fmt/1", token, { sha256 })).status, 422);
+  }
+  assert.equal(await bucket.get("private/state.json"), null);
+});
+
 const reason = { reason: "incorrect metadata" };
 
 test("namespace, tag and workflow admission", async (t) => {
@@ -60,12 +106,13 @@ test("namespace, tag and workflow admission", async (t) => {
 
 test("first publication binds immutable IDs, even across withdrawal and rollback", async (t) => {
   const { origin, sign, send, token, bucket } = await runtime(t, { WRITE_LIMIT: 100 });
+  const { key, body, pin } = archive("fmt", "1");
   const publish = "publish/buckmod/fmt/1";
   const withdraw = "withdraw/buckmod/fmt/1";
   const manual = await sign({ version: null });
   const admin = await sign({ admin: true });
   assert.equal((await send(publish, token, pin)).status, 409);
-  await send("objects/" + key, token, "abc");
+  await send("objects/" + key, token, body);
   for (const metadata of [
     { url: "https://example.org/" },
     { artifacts: {} },
@@ -75,7 +122,7 @@ test("first publication binds immutable IDs, even across withdrawal and rollback
   ]) {
     assert.equal((await send(publish, token, { ...pin, ...metadata })).status, 422);
   }
-  assert.equal((await send(publish, token, { ...pin, deps: { bar: "other/bar@1" } })).status, 409);
+  assert.equal((await send(publish, token, { ...pin, deps: { bar: "other/bar@1" } })).status, 422);
   const first = await send(publish, token, pin);
   assert.equal(first.status, 200);
   assert.deepEqual(await send(publish, token, pin), first);
@@ -95,7 +142,10 @@ test("first publication binds immutable IDs, even across withdrawal and rollback
   assert.equal(result.status, 200);
   const read = await fetch(origin + "/latest.json");
   assert.equal(read.headers.get("cache-control"), "no-store");
-  assert.equal(read.headers.get("cloudflare-cdn-cache-control"), "public, max-age=30, must-revalidate");
+  assert.equal(
+    read.headers.get("cloudflare-cdn-cache-control"),
+    "public, max-age=30, must-revalidate",
+  );
   assert.deepEqual(await read.json(), { schema: "buckmod.registry/v1", sha256: next.sha256 });
   const state = await (await bucket.get("private/state.json")).json();
   assert.equal((await fetch(origin + "/" + state.event)).status, 404);
@@ -117,13 +167,15 @@ test("first publication binds immutable IDs, even across withdrawal and rollback
 });
 
 test("concurrent publishers retain both packages and protect dependencies", async (t) => {
-  const { sign, send, token } = await runtime(t);
+  const { sign, send, token, origin } = await runtime(t, { WRITE_LIMIT: 100 });
   const bar = await sign({ name: "bar", repoId: "102" });
-  await send("objects/" + key, token, "abc");
-  await send("objects/" + object("bar"), bar, "abc");
+  const fmt = archive("fmt", "1");
+  const lib = archive("bar", "1");
+  await send("objects/" + fmt.key, token, fmt.body);
+  await send("objects/" + lib.key, bar, lib.body);
   const releases = [
-    () => send("publish/buckmod/fmt/1", token, pin),
-    () => send("publish/buckmod/bar/1", bar, pin),
+    () => send("publish/buckmod/fmt/1", token, fmt.pin),
+    () => send("publish/buckmod/bar/1", bar, lib.pin),
   ];
   const results = await Promise.all(releases.map((f) => f()));
   for (const [i, r] of results.entries()) {
@@ -136,11 +188,23 @@ test("concurrent publishers retain both packages and protect dependencies", asyn
     { ...pin, deps: { x: "buckmod/fmt@1", prev: "buckmod/bar@1" } },
   );
   assert.equal(joined.status, 422);
-  const release = await send(
-    "publish/buckmod/bar/2",
-    await sign({ name: "bar", repoId: "102", version: "2" }),
-    { ...pin, deps: { x: "buckmod/fmt@1" } },
-  );
+  const metadata = { deps: { x: "buckmod/fmt@1" } };
+  const trusted = { ...fmt.pin, url: origin + "/" + fmt.key };
+  const jwt = await sign({ name: "bar", repoId: "102", version: "2" });
+  for (const broken of [
+    {},
+    { "buckmod/fmt@1": { ...trusted, dev_only: true } },
+    { "buckmod/fmt@1": { ...trusted, url: "https://example.org/untrusted" } },
+    { "buckmod/fmt@1": { ...trusted, sha256: "d".repeat(64) } },
+    { "buckmod/fmt@1": trusted, "extra@1": trusted },
+  ]) {
+    const bad = archive("bar", "2", metadata, broken);
+    await send("objects/" + bad.key, jwt, bad.body);
+    assert.equal((await send("publish/buckmod/bar/2", jwt, bad.pin)).status, 422);
+  }
+  const ok = archive("bar", "2", metadata, { "buckmod/fmt@1": trusted });
+  await send("objects/" + ok.key, jwt, ok.body);
+  const release = await send("publish/buckmod/bar/2", jwt, ok.pin);
   assert.equal(release.status, 200);
   assert.equal(
     (await send("withdraw/buckmod/fmt/1", await sign({ version: null }), reason)).status,

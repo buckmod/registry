@@ -5,7 +5,9 @@ import os
 import shutil
 
 from registry.protocol import discover, encode, load
-from registry.release import Client, prepare
+from registry.release import Client, prepare, ORIGIN
+from registry.protocol import digest
+from registry.publish import checkout, pack
 from registry.tests.test_registry import DATA, EXAMPLES, VERSIONS, Workspace
 from tools.bootstrap import bootstrap
 
@@ -35,6 +37,15 @@ try:
         source = load(DATA / "modules" / name / version / "metadata.json")["source"]
         pkg = "buckmod/" + name
         data, entry = prepare(case.sources / name, pkg, version, source["commit"])
+        if entry.get("deps"):
+            # The loopback registry has a distinct origin. Publish a fixture
+            # whose trusted URLs refer to this test server.
+            files = checkout(case.sources, source)
+            path = ".buckconfig.d/modules.lock"
+            lock, mode = files[path]
+            files[path] = lock.replace(ORIGIN.encode(), case.origin.encode()), mode
+            data = pack(files)
+            entry["sha256"] = digest(data)
         tip = as_actor(name).publish(pkg, version, data, entry)
         case.assertEqual(discover(case.origin)[0], tip["sha256"])
 

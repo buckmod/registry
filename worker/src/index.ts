@@ -1,3 +1,4 @@
+import { verifyLock } from "./lock";
 import { publisher, type Publisher } from "./auth";
 import {
   bounded,
@@ -162,11 +163,9 @@ async function change(
           { headers: privateHeaders },
         );
       }
-      requireThat(
-        await bucket.head(new URL(entry.url).pathname.slice(1)),
-        409,
-        "missing package archive",
-      );
+      const archive = await bucket.get(new URL(entry.url).pathname.slice(1));
+      requireThat(archive, 409, "missing package archive");
+      await verifyLock(archive.body, pkg, ver, input, state.history);
       state.bindings[pkg] = { ownerId: who.ownerId, repoId: who.repoId };
       state.history[id] = entry;
       state.commits[id] = who.commit;
