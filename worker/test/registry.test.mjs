@@ -257,7 +257,18 @@ test("namespace policy uses canonical logins and distinct numeric IDs", async ()
   for (const [name, entry] of Object.entries(policy)) {
     assert.match(name, /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/);
     assert(!name.includes("--"));
-    assert(Object.keys(entry).every((k) => ["github_id", "enabled"].includes(k)));
+    assert(Object.keys(entry).every((k) => ["github_id", "enabled", "families"].includes(k)));
+    const families = entry.families === undefined ? {} : entry.families;
+    assert(families && typeof families === "object" && !Array.isArray(families));
+    const repos = new Set();
+    for (const [stem, id] of Object.entries(families)) {
+      assert.match(stem, /^[a-z0-9_][a-z0-9_-]{0,97}$/);
+      if (id === null) continue;
+      assert.equal(typeof id, "string");
+      assert.match(id, /^[1-9][0-9]*$/);
+      assert(!repos.has(id));
+      repos.add(id);
+    }
     assert.equal(typeof entry.github_id, "string");
     assert.match(entry.github_id, /^[1-9][0-9]*$/);
     assert.equal(typeof (entry.enabled ?? true), "boolean");
@@ -280,4 +291,96 @@ test("read and write budgets are independent and rejected requests stay uncached
   assert.equal(denied.status, 403);
   assert.equal(denied.headers.get("cache-control"), "no-store");
   assert.equal((await post()).status, 429);
+});
+
+test("a family reserves its stem and component names for one numeric repository", async (t) => {
+  const { sign, send, bucket } = await runtime(t, { WRITE_LIMIT: 100 });
+  const jwt = await sign({ name: "suite", repoId: "501" });
+  const target = archive("suite.core", "1");
+  const pkg = "buckmod/suite.core";
+  const batch = { packages: [{ package: pkg, ...target.pin }] };
+  for (const claims of [
+    { name: "suite.core", repoId: "502" },
+    { name: "suite", repoId: "502" },
+    { name: "fmt", repoId: "501" },
+    { admin: true },
+    { name: "suite", repoId: "501", version: null },
+  ]) {
+    const other = await sign(claims);
+    assert.equal((await send("objects/" + target.key, other, target.body)).status, 403);
+    assert.equal((await send("publish-set", other, batch)).status, 403);
+    assert.equal((await send("publish/" + pkg + "/1", other, target.pin)).status, 403);
+  }
+  for (const name of ["suite2.core", "suite.", "suite..foo", "suite.core.bar", "fmt"]) {
+    assert.equal((await send("objects/" + object(name), jwt, "abc")).status, 403);
+  }
+  for (const name of ["reserved", "reserved.codec"]) {
+    assert.equal((await send("objects/" + object(name), await sign({ name }), "abc")).status, 403);
+  }
+  const member = batch.packages[0];
+  for (const packages of [[], [member, member], [{ ...member, url: "file:///bad" }],
+    [{ ...member, sha256: "bad" }], [{ ...member, package: "bad" }]]) {
+    assert.equal((await send("publish-set", jwt, { packages })).status, 422);
+  }
+  assert.equal((await send("publish-set", jwt, { packages: Array(257).fill(member) })).status, 413);
+  assert.equal((await send("publish-set", jwt, {
+    packages: [member, { ...member, package: "other/suite.foo" }],
+  })).status, 403);
+  assert.equal(await bucket.get("private/state.json"), null);
+});
+
+test("one ordered set publishes a dependency closure atomically", async (t) => {
+  const { sign, send, bucket, origin } = await runtime(t, { WRITE_LIMIT: 100 });
+  const claims = { name: "suite", repoId: "501" };
+  const jwt = await sign(claims);
+  const manual = await sign({ ...claims, version: null });
+  const leaf = archive("suite.base", "1");
+  const dep = "buckmod/suite.base@1";
+  const metadata = { deps: { base: dep } };
+  const app = archive("suite.app", "1", metadata, {
+    [dep]: { ...leaf.pin, url: origin + "/" + leaf.key },
+  });
+  const packages = [
+    { package: "buckmod/suite.base", sha256: leaf.pin.sha256 },
+    { package: "buckmod/suite.app", sha256: app.pin.sha256 },
+  ];
+  const push = (items = packages, token = jwt) => send("publish-set", token, { packages: items });
+  const upload = async (pkg) => {
+    assert.equal((await send("objects/" + pkg.key, jwt, pkg.body)).status, 201);
+  };
+  await upload(leaf);
+  assert.equal((await push()).status, 409);
+  const incomplete = archive("suite.app", "1", metadata);
+  await upload(incomplete);
+  assert.equal((await push([packages[0], { ...packages[1], sha256: incomplete.pin.sha256 }])).status, 422);
+  await upload(app);
+  assert.equal((await push([...packages].reverse())).status, 409);
+  assert.equal((await push(packages, await sign({ ...claims, version: "2" }))).status, 422);
+  assert.equal(await bucket.get("private/state.json"), null);
+  assert.equal((await fetch(origin + "/latest.json")).status, 404);
+  const first = await push();
+  assert.equal(first.status, 200);
+  assert.equal(first.revision, 1);
+  assert.deepEqual(await push(), first);
+  assert.equal((await push(packages, await sign({ ...claims, sha: "2".repeat(40) }))).status, 409);
+  assert.equal((await push([packages[0], { ...packages[1], sha256 }])).status, 409);
+  const extra = archive("suite.extra", "1");
+  await upload(extra);
+  const add = { package: "buckmod/suite.extra", sha256: extra.pin.sha256 };
+  const missing = { package: "buckmod/suite.missing", sha256 };
+  assert.equal((await push([add, missing])).status, 409);
+  const state = await (await bucket.get("private/state.json")).json();
+  assert.equal(state.bindings[add.package], undefined);
+  assert.equal(state.latest, first.sha256);
+  assert.equal(state.snapshots.length, 1);
+  assert.equal(state.revision, 1);
+  assert.deepEqual(state.active, ["buckmod/suite.app@1", dep]);
+  assert.deepEqual((await (await bucket.get(state.event)).json()).members, packages);
+  for (const member of packages) assert.equal(state.bindings[member.package].repoId, "501");
+  assert.equal((await send("withdraw/buckmod/suite.base/1", manual, reason)).status, 409);
+  const sibling = await sign({ name: "suite.app", version: null });
+  assert.equal((await send("withdraw/buckmod/suite.app/1", sibling, reason)).status, 403);
+  assert.equal((await send("withdraw/buckmod/suite.app/1", manual, reason)).status, 200);
+  assert.equal((await push()).status, 409);
+  assert.equal((await send("restore/buckmod/suite.app/1", manual, reason)).status, 200);
 });

@@ -46,7 +46,7 @@ represents that account. Each ID has one namespace.
 
 ```json
 {
-  "buckmod": { "github_id": "374064578" }
+  "buckmod": { "github_id": "374064578", "families": { "boost": null } }
 }
 ```
 
@@ -56,6 +56,27 @@ that repository's module. Protect these permissions at the publisher.
 Set `"enabled": false` and deploy to suspend writes. Existing snapshots
 remain available. Keep bindings when a repository is deleted. A different
 numeric repository ID cannot take over the original package.
+
+### Delegate a component family
+
+A repository that maintains several related packages can reserve a stem under
+its existing owner. For example, the `boost` key above reserves `buckmod/boost`
+and the entire `buckmod/boost.` prefix. A null value suspends all writes to
+these names. Before enabling the family, check the existing package bindings,
+verify the repository's ownership and replace null with the string returned by
+`gh api repos/buckmod/boost --jq '.id | tostring'`. Review and deploy the
+updated policy. Keep the reservation if the repository is retired.
+
+The registered repository can publish the stem and one component suffix such
+as `boost.json`. Suffixes start with a lowercase letter, digit or underscore
+and can also contain hyphens. A sibling repository named `boost.json` cannot
+claim the package. The Worker checks this rule on upload, publication,
+withdrawal and restoration. Existing owner and repository bindings remain
+in force for each package.
+
+One release tag can publish a [set of packages](https://github.com/buckmod/buckmod/blob/main/docs/registry.md#publish-a-package-set).
+The Worker verifies the entire set before advancing the public catalog.
+Consumers still depend on individual packages.
 
 ## Publish and consume
 

@@ -16,7 +16,7 @@ export async function runtime(t, limits = {}) {
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       modules: true,
-      scriptPath: ".wrangler/test/index.js",
+      scriptPath: ".wrangler/test/worker.js",
       compatibilityDate: config.compatibility_date,
       ratelimits,
       r2Buckets: ["BUCKET"],

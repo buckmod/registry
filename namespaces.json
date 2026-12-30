@@ -1,3 +1,6 @@
 {
-  "buckmod": { "github_id": "374064578" }
+  "buckmod": {
+    "github_id": "374064578",
+    "families": { "boost": "1517773760" }
+  }
 }

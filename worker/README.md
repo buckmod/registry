@@ -3,8 +3,7 @@
 The Worker serves immutable snapshots to the Rust client through the
 [registry protocol](https://github.com/buckmod/buckmod/blob/main/docs/registry.md). The client selects a
 snapshot for each import. Buck2 records the selected packages in the workspace lock. A locked build can fetch an archive
-directly even after the catalog changes. The Worker updates the shared
-catalog one release at a time.
+directly even after the catalog changes. A single release or an ordered set of releases advances the catalog in one transaction.
 
 ## Identity and authority
 
@@ -16,6 +15,11 @@ and numeric owner ID must match an enabled entry in
 [the bundled policy](../namespaces.json). A first release binds the numeric
 repository ID in the same transaction that creates the version. Later writes
 require both original IDs. A workflow actor is recorded for audit.
+
+The [family policy](../README.md#delegate-a-component-family) scopes an
+exception to the default same-name rule. The signed repository name and ID
+must both match the authority for the reserved stem. The audit event records
+the repository separately from the package identities.
 
 A package workflow must run directly from `.github/workflows/publish.yml`.
 Tag pushes authorize the exact version in `refs/tags/v<version>`. Manual runs
@@ -29,8 +33,9 @@ the service repository.
 
 | Authenticated request | Effect |
 |---|---|
-| `PUT /v1/objects/modules/<owner>/<package>/<sha256>.tar.gz` | Stream the committed tree into a create-only R2 object and verify its checksum |
+| `PUT /v1/objects/modules/<owner>/<package>/<sha256>.tar.gz` | Stream the package archive into a create-only R2 object and verify its checksum |
 | `POST /v1/publish/<owner>/<package>/<version>` | Validate the public metadata, record the signed commit and derive the package URL |
+| `POST /v1/publish-set` | Publish a dependency-ordered list of package identities and digests under one signed tag |
 | `POST /v1/withdraw/<owner>/<package>/<version>` | Hide the release after checking reverse dependencies |
 | `POST /v1/restore/<owner>/<package>/<version>` | Make the original entry discoverable after checking dependencies |
 | `POST /v1/rollback` | Restore a previously published catalog by digest |
@@ -40,6 +45,21 @@ Uploaded bytes are public by digest before discovery. OIDC identifies the
 publishing workflow. The publisher is responsible for the relationship
 between the source tree, metadata and archive. Treat package code as trusted
 build input only after review.
+
+For a set, send a JSON object with a single `packages` array. Each member
+contains exactly `package` and `sha256`. The release tag supplies the version.
+The Worker checks all identities and existing bindings before fetching the
+staged archives. It extracts public metadata from each lock and validates the
+transitive closure against committed records and earlier entries in the set.
+Dependencies must already exist or occur earlier in the list. This ordering
+prevents cycles. The final graph check rejects dependencies on withdrawn versions.
+
+A request accepts up to 256 unique packages and 64 KiB of JSON. New archives
+in a transaction share a 64 MiB compressed and 256 MiB expanded budget.
+Each lock is limited to 4 MiB. The current snapshot tar and ledger caps are
+2 MiB and 4 MiB respectively. An identical active member can be retried.
+A conflicting member rejects the whole request. Replaying a complete set
+leaves the catalog revision unchanged.
 
 The Worker checks aliases, platform imports, exact dependencies and the reserved
 version ledger. It serializes active records in sorted order into one
@@ -100,6 +120,13 @@ while they are withdrawn.
 ```sh
 BUCKMOD_SOURCES="$(realpath ../..)" BUCKMOD_TEST_GCC=1 npm run check
 ```
+
+To exercise the Boost workflow locally, set `BUCKMOD_BOOST` to the Boost
+adapter checkout and `BUCKMOD_STARTER` to the Starter checkout. Run
+`npm run check` with the same `BUCKMOD_SOURCES` as above. The Miniflare test
+entry point supplies fixture repository IDs, runs the Python release client
+under the configured rate limits, verifies a single revision and runs the
+Starter probes. Production uses `src/index.ts` with the reviewed policy.
 
 1. Create the private R2 bucket `buckmod-registry` in the account owning
    `buckmod.dev`. Disable public bucket access and expiration policies.

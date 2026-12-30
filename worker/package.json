@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "check": "wrangler types && tsc --noEmit && npm test",
-    "test": "wrangler deploy --dry-run --outdir .wrangler/test && node --test test/*.test.mjs",
+    "test": "wrangler deploy test/worker.ts --dry-run --outdir .wrangler/test && node --test test/*.test.mjs",
     "deploy": "wrangler deploy"
   },
   "dependencies": {

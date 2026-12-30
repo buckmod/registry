@@ -111,7 +111,7 @@ export function moduleEntry(pkg: string, entry: Record<string, unknown>, origin:
   for (const name of names) {
     requireThat(alias(name) && name !== pkg.split("/")[1], 422, "invalid dependency alias");
   }
-  return { ...entry, url: origin + "/modules/" + pkg + "/" + sha256 + ".tar.gz" };
+  return { ...entry, sha256, url: origin + "/modules/" + pkg + "/" + sha256 + ".tar.gz" };
 }
 
 export function validateGraph(index: Index) {

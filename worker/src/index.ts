@@ -1,5 +1,5 @@
-import { verifyLock } from "./lock";
-import { publisher, type Publisher } from "./auth";
+import { releaseFromLock } from "./lock";
+import { mayManage, publisher, type Publisher } from "./auth";
 import {
   bounded,
   digest,
@@ -99,12 +99,94 @@ async function stateOf(bucket: R2Bucket) {
 function checkOwner(state: State, who: Publisher, pkg: string) {
   const bound = state.bindings[pkg];
   requireThat(
-    !who.admin &&
-      who.pkg === pkg &&
+    mayManage(who, pkg) &&
       (!bound || (bound.ownerId === who.ownerId && bound.repoId === who.repoId)),
     403,
     "package belongs to a different repository",
   );
+}
+
+const packagePattern = new RegExp("^" + packageName + "$");
+
+function releaseSet(input: Record<string, unknown>) {
+  const items = input.packages;
+  requireThat(
+    Object.keys(input).length === 1 && Array.isArray(items) && items.length > 0,
+    422,
+    "expected a nonempty package list",
+  );
+  requireThat(items.length <= 256, 413, "too many packages");
+  const seen = new Set<string>();
+  return items.map((item) => {
+    requireThat(
+      record(item) &&
+        Object.keys(item).length === 2 &&
+        typeof item.package === "string" &&
+        packagePattern.test(item.package) &&
+        typeof item.sha256 === "string" &&
+        digest.test(item.sha256),
+      422,
+      "invalid package or digest",
+    );
+    requireThat(!seen.has(item.package), 422, "duplicate package");
+    seen.add(item.package);
+    return { package: item.package, sha256: item.sha256 };
+  });
+}
+
+// Both publication routes use the same private candidate state. Only earlier
+// members can satisfy a new dependency, so the batch cannot introduce a cycle.
+async function publish(
+  bucket: R2Bucket,
+  state: State,
+  active: Set<string>,
+  who: Publisher,
+  members: { package: string; sha256: string }[],
+  origin: string,
+  declared?: Record<string, unknown>,
+) {
+  requireThat(who.tag, 403, "release tag required");
+  const pending = [];
+  for (const { package: pkg, sha256 } of members) {
+    checkOwner(state, who, pkg);
+    const id = pkg + "@" + who.tag;
+    const previous = state.history[id];
+    if (previous) {
+      requireThat(
+        state.commits[id] === who.commit &&
+          active.has(id) &&
+          previous.sha256 === sha256 &&
+          (!declared || equal(declared, previous)),
+        409,
+        "version is reserved",
+      );
+    } else {
+      pending.push({ pkg, id, sha256 });
+    }
+  }
+  const budget = { remaining: 256 << 20 };
+  let compressed = 0;
+  for (const { pkg, id, sha256 } of pending) {
+    const archive = await bucket.get("modules/" + pkg + "/" + sha256 + ".tar.gz");
+    requireThat(archive, 409, "missing package archive " + id);
+    compressed += archive.size;
+    requireThat(compressed <= 64 << 20, 413, "archives too large");
+    const entry = await releaseFromLock(
+      archive.body,
+      pkg,
+      who.tag,
+      sha256,
+      origin,
+      state.history,
+      budget,
+    );
+    requireThat(!declared || equal(declared, entry), 422, "metadata differs from archived lock");
+    state.bindings[pkg] = { ownerId: who.ownerId, repoId: who.repoId };
+    state.history[id] = entry;
+    state.commits[id] = who.commit;
+    active.add(id);
+  }
+  return pending.length;
 }
 
 async function change(
@@ -122,7 +204,7 @@ async function change(
   const { state, etag } = await stateOf(bucket);
   const active = new Set(state.active);
   const id = pkg + "@" + ver;
-  const audit = { ...who, op, id: pkg ? id : undefined, reason: undefined as string | undefined };
+  const audit: Record<string, unknown> = { ...who, op, id: pkg ? id : undefined };
   let target: string | undefined;
   if (op === "rollback") {
     requireThat(who.admin, 403, "registry administrator required");
@@ -134,51 +216,40 @@ async function change(
     target = input.sha256;
     active.clear();
     for (const key of await restore(bucket, target)) active.add(key);
-  } else {
-    checkOwner(state, who, pkg);
+  } else if (op === "publish" || op === "publish-set") {
+    const origin = new URL(request.url).origin;
     if (op === "publish") {
       requireThat(ver === who.tag, 403, "expected a matching release tag");
-      const entry = moduleEntry(pkg, input, new URL(request.url).origin);
-      if (state.history[id]) {
-        requireThat(
-          state.commits[id] === who.commit &&
-            active.has(id) &&
-            equal(entry, state.history[id]),
-          409,
-          "version is reserved",
-        );
-        return Response.json(
-          { sha256: state.latest, revision: state.revision },
-          { headers: privateHeaders },
-        );
-      }
-      const archive = await bucket.get(new URL(entry.url).pathname.slice(1));
-      requireThat(archive, 409, "missing package archive");
-      await verifyLock(archive.body, pkg, ver, input, state.history);
-      state.bindings[pkg] = { ownerId: who.ownerId, repoId: who.repoId };
-      state.history[id] = entry;
-      state.commits[id] = who.commit;
-      active.add(id);
-    } else {
-      requireThat(
-        !who.tag && state.bindings[pkg],
-        403,
-        "existing package and manual workflow required",
-      );
-      requireThat(
-        typeof input.reason === "string" && input.reason.trim() && input.reason.length <= 512,
-        422,
-        "a short reason is required",
-      );
-      requireThat(
-        state.history[id] && active.has(id) === (op === "withdraw"),
-        409,
-        "invalid release transition",
-      );
-      audit.reason = input.reason;
-      if (op === "withdraw") active.delete(id);
-      else active.add(id);
     }
+    const declared = op === "publish" ? moduleEntry(pkg, input, origin) : undefined;
+    const members = declared ? [{ package: pkg, sha256: declared.sha256 }] : releaseSet(input);
+    if (!declared) audit.members = members;
+    if (!(await publish(bucket, state, active, who, members, origin, declared))) {
+      return Response.json(
+        { sha256: state.latest, revision: state.revision },
+        { headers: privateHeaders },
+      );
+    }
+  } else {
+    checkOwner(state, who, pkg);
+    requireThat(
+      !who.tag && state.bindings[pkg],
+      403,
+      "existing package and manual workflow required",
+    );
+    requireThat(
+      typeof input.reason === "string" && input.reason.trim() && input.reason.length <= 512,
+      422,
+      "a short reason is required",
+    );
+    requireThat(
+      state.history[id] && active.has(id) === (op === "withdraw"),
+      409,
+      "invalid release transition",
+    );
+    audit.reason = input.reason;
+    if (op === "withdraw") active.delete(id);
+    else active.add(id);
   }
 
   state.active = [...active].sort();
@@ -226,9 +297,9 @@ async function route(request: Request, bucket: R2Bucket) {
       ? objectPath.exec(key.slice(prefix.length))
       : null;
   const changeMatch = changePath.exec(key);
-  const admin = key === "v1/rollback";
+  const control = key === "v1/rollback" || key === "v1/publish-set";
   requireThat(
-    upload?.[2] || (request.method === "POST" && (changeMatch || admin)),
+    upload?.[2] || (request.method === "POST" && (changeMatch || control)),
     404,
     "not found",
   );

@@ -1,16 +1,18 @@
-import { equal, Failure, type Index, record, requireThat } from "./catalog";
+import { equal, Failure, moduleEntry, type Index, record, requireThat } from "./catalog";
 
 const marker = "# buckmod.package ";
 const lockPath = ".buckconfig.d/modules.lock";
 
 // The publisher writes a sorted USTAR stream containing regular files only.
 // Walk every header so a second entry cannot replace the verified lock.
-async function readLock(body: ReadableStream<Uint8Array<ArrayBuffer>>) {
+async function readLock(
+  body: ReadableStream<Uint8Array<ArrayBuffer>>,
+  budget: { remaining: number },
+) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const header = new Uint8Array(512);
   let filled = 0,
     remaining = 0,
-    total = 0,
     cursor = 0;
   let end = false,
     capture = false;
@@ -18,8 +20,8 @@ async function readLock(body: ReadableStream<Uint8Array<ArrayBuffer>>) {
   const field = (start: number, len: number) =>
     decoder.decode(header.subarray(start, start + len)).split("\0")[0];
   for await (const chunk of body.pipeThrough(new DecompressionStream("gzip"))) {
-    total += chunk.length;
-    requireThat(total <= 256 << 20, 413, "expanded archive too large");
+    budget.remaining -= chunk.length;
+    requireThat(budget.remaining >= 0, 413, "expanded archives too large");
     let pos = 0;
     while (pos < chunk.length) {
       if (remaining) {
@@ -89,14 +91,16 @@ async function readLock(body: ReadableStream<Uint8Array<ArrayBuffer>>) {
   return doc;
 }
 
-export async function verifyLock(
+export async function releaseFromLock(
   body: ReadableStream<Uint8Array<ArrayBuffer>>,
   pkg: string,
   version: string,
-  input: Record<string, unknown>,
+  sha256: string,
+  origin: string,
   history: Index,
+  budget: { remaining: number },
 ) {
-  const doc = await readLock(body).catch((err) => {
+  const doc = await readLock(body, budget).catch((err) => {
     if (err instanceof Failure) throw err;
     throw new Failure(422, "invalid package archive or lock");
   });
@@ -114,10 +118,9 @@ export async function verifyLock(
     "expected matching registry-only public lock",
   );
   const { version: _, ...metadata } = doc.public;
-  const { sha256: _digest, ...declared } = input;
-  requireThat(equal(metadata, declared), 422, "metadata differs from archived lock");
-
-  const reachable = new Set<string>(Object.values(input.deps ?? {}));
+  requireThat(!Object.hasOwn(metadata, "sha256"), 422, "unexpected digest in lock");
+  const entry = moduleEntry(pkg, { ...metadata, sha256 }, origin);
+  const reachable = new Set<string>(Object.values(metadata.deps ?? {}));
   for (const id of reachable) {
     const trusted = history[id];
     requireThat(trusted, 409, "unavailable dependency " + id);
@@ -131,4 +134,5 @@ export async function verifyLock(
     );
   }
   requireThat(!reachable.size, 422, "incomplete dependency closure");
+  return entry;
 }
