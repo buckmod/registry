@@ -8,7 +8,7 @@ const sha256 = createHash("sha256").update("abc").digest("hex");
 const object = (pkg) => "modules/buckmod/" + pkg + "/" + sha256 + ".tar.gz";
 const key = object("fmt");
 const pin = { sha256 };
-function archive(name, version, metadata = {}, registry = {}) {
+function archive(name, version, metadata = {}, registry = {}, encode = JSON.stringify) {
   const doc = {
     schema: "buckmod.package/v1",
     name,
@@ -16,7 +16,7 @@ function archive(name, version, metadata = {}, registry = {}) {
     sources: [],
     registry,
   };
-  const data = Buffer.from("# test\n# buckmod.package " + JSON.stringify(doc) + "\n");
+  const data = Buffer.from("# test\n# buckmod.package " + encode(doc) + "\n");
   const tar = Buffer.alloc(1536 + Math.ceil(data.length / 512) * 512);
   tar.write(".buckconfig.d/modules.lock");
   tar.write(data.length.toString(8).padStart(11, "0"), 124);
@@ -45,6 +45,12 @@ test("reject ambiguous and incomplete package archives before binding an owner",
     gzipSync(Buffer.concat([tar, tar])),
     archive("other", "1").body,
     archive("fmt", "2").body,
+    archive("fmt", "1", {}, {}, (doc) =>
+      JSON.stringify(doc).replace('"name"', '"name":"other","name"'),
+    ).body,
+    archive("fmt", "1", {}, {}, (doc) =>
+      JSON.stringify(doc).replace('"version"', '"ver\\u0073ion":"2","version"'),
+    ).body,
   ]) {
     const sha256 = createHash("sha256").update(body).digest("hex");
     await send("objects/modules/buckmod/fmt/" + sha256 + ".tar.gz", token, body);
@@ -216,6 +222,32 @@ test("concurrent publishers retain both packages and protect dependencies", asyn
     (await send("withdraw/buckmod/fmt/1", await sign({ version: null }), reason)).status,
     409,
   );
+});
+
+test("numeric aliases preserve their meaning across JSON encoders and retries", async (t) => {
+  const { sign, send, token, origin } = await runtime(t, { WRITE_LIMIT: 100 });
+  const fmt = archive("fmt", "1");
+  const lib = archive("lib", "1");
+  const other = await sign({ name: "lib", repoId: "102" });
+  for (const [name, jwt, pkg] of [["fmt", token, fmt], ["lib", other, lib]]) {
+    await send("objects/" + pkg.key, jwt, pkg.body);
+    assert.equal((await send("publish/buckmod/" + name + "/1", jwt, pkg.pin)).status, 200);
+  }
+  const jwt = await sign({ name: "bar", repoId: "103" });
+  const deps = { 10: "buckmod/fmt@1", 2: "buckmod/lib@1" };
+  const platform = ["prelude", "toolchains"];
+  const bar = archive("bar", "1", { deps, platform }, {
+    "buckmod/fmt@1": { ...fmt.pin, url: origin + "/" + fmt.key },
+    "buckmod/lib@1": { ...lib.pin, url: origin + "/" + lib.key },
+  }, (doc) => JSON.stringify(doc).replace(
+    JSON.stringify(deps), '{"10":"buckmod/fmt@1","2":"buckmod/lib@1"}',
+  ));
+  await send("objects/" + bar.key, jwt, bar.body);
+  const publish = (entry) => send("publish/buckmod/bar/1", jwt, entry);
+  const first = await publish(bar.pin);
+  assert.equal(first.status, 200);
+  assert.deepEqual(await publish({ platform, deps, sha256: bar.pin.sha256 }), first);
+  assert.equal((await publish({ ...bar.pin, platform: [...platform].reverse() })).status, 409);
 });
 
 test("namespace policy uses canonical logins and distinct numeric IDs", async () => {

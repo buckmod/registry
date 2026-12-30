@@ -41,7 +41,7 @@ publishing workflow. The publisher is responsible for the relationship
 between the source tree, metadata and archive. Treat package code as trusted
 build input only after review.
 
-The Worker checks aliases, roles, exact dependencies and the reserved
+The Worker checks aliases, platform imports, exact dependencies and the reserved
 version ledger. It serializes active records in sorted order into one
 `index.json` TAR member, compresses it and stages the immutable snapshot.
 One [conditional R2 write](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)
@@ -92,7 +92,7 @@ Use the revisions and Linux tools in [CI](../.github/workflows/consumer.yml).
 Run `cargo build --locked --manifest-path ../../buckmod/cli/Cargo.toml`
 from this directory or set `BUCKMOD_CLI` to the binary's absolute path.
 The contract test reads `tests/metadata.json` from the same Buckmod checkout
-as the publisher and resolver. The lifecycle test uses the Rust client
+as the publisher. Buck2 provides the resolver. The lifecycle test uses the Rust client
 to refresh a separate workspace after publication, withdrawal and restoration.
 The consumer keeps its original lock and builds against the archived packages
 while they are withdrawn.
@@ -114,7 +114,9 @@ BUCKMOD_SOURCES="$(realpath ../..)" BUCKMOD_TEST_GCC=1 npm run check
    repository variable `REGISTRY_DEPLOY=true`. Namespace edits take effect
    on deployment. Package workflows need only GitHub OIDC.
 4. The consumer job tests Buckmod main by default. Set `BUCKMOD_TEST_REF`
-   to a reviewed revision for integration testing.
+   to a reviewed revision for integration testing. Its registry fixtures
+   supply both the package pins and the matching Starter revision. Use
+   `STARTER_TEST_REF` to test a candidate template.
 
 The configured [paid CPU limit](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)
 is 300,000 ms. Package bodies stream at up to 64 MiB. Module metadata is

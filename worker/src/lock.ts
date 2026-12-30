@@ -1,4 +1,4 @@
-import { Failure, type Index, record, requireThat } from "./catalog";
+import { equal, Failure, type Index, record, requireThat } from "./catalog";
 
 const marker = "# buckmod.package ";
 const lockPath = ".buckconfig.d/modules.lock";
@@ -73,26 +73,20 @@ async function readLock(body: ReadableStream<Uint8Array<ArrayBuffer>>) {
   requireThat(line?.startsWith(marker), 422, "missing public lock record");
   const raw = line.slice(marker.length);
   const doc: unknown = JSON.parse(raw);
-  requireThat(JSON.stringify(doc) === raw, 422, "expected compact lock JSON with unique keys");
+  // JSON.parse validates syntax but discards duplicate keys. Scan complete
+  // strings so escapes and braces in values cannot change the object scope.
+  const objects: Set<string>[] = [];
+  for (const [token] of raw.matchAll(/"(?:[^"\\]|\\.)*"(?:\s*:)?|[{}]/g)) {
+    if (token === "{") objects.push(new Set());
+    else if (token === "}") objects.pop();
+    else if (token.endsWith(":")) {
+      const key: string = JSON.parse(token.slice(0, -1));
+      const keys = objects[objects.length - 1];
+      requireThat(!keys.has(key), 422, "duplicate lock key");
+      keys.add(key);
+    }
+  }
   return doc;
-}
-
-function equal(left: unknown, right: unknown): boolean {
-  if (Array.isArray(left)) {
-    return (
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((v, i) => equal(v, right[i]))
-    );
-  }
-  if (record(left)) {
-    return (
-      record(right) &&
-      Object.keys(left).length === Object.keys(right).length &&
-      Object.keys(left).every((k) => Object.hasOwn(right, k) && equal(left[k], right[k]))
-    );
-  }
-  return left === right;
 }
 
 export async function verifyLock(

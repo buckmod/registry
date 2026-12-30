@@ -3,6 +3,7 @@ import { publisher, type Publisher } from "./auth";
 import {
   bounded,
   digest,
+  equal,
   Failure,
   requireThat,
   type Index,
@@ -142,7 +143,7 @@ async function change(
         requireThat(
           state.commits[id] === who.commit &&
             active.has(id) &&
-            JSON.stringify(entry) === JSON.stringify(state.history[id]),
+            equal(entry, state.history[id]),
           409,
           "version is reserved",
         );

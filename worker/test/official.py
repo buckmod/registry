@@ -58,7 +58,8 @@ try:
     case.assertNotEqual(sync(probe, case.origin), tip["sha256"])
     case.buck("kill")
     case.buck("run", "//app:app")
-    case.buck("bxl", "syntax", "--", "--help")
+    case.buck("mod", "check")
+    case.buck("bxl", "ci", "--", "--target", "root//app:app", "--deps", "true")
     if os.getenv("BUCKMOD_TEST_GCC"):
         case.buck("run", "//app:app", "-c", "cxx.compiler=gcc")
     for name in VERSIONS:

@@ -57,6 +57,24 @@ export function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+export function equal(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left)) {
+    return (
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((v, i) => equal(v, right[i]))
+    );
+  }
+  if (record(left)) {
+    return (
+      record(right) &&
+      Object.keys(left).length === Object.keys(right).length &&
+      Object.keys(left).every((k) => Object.hasOwn(right, k) && equal(left[k], right[k]))
+    );
+  }
+  return left === right;
+}
+
 function alias(name: unknown): name is string {
   return (
     typeof name === "string" &&

@@ -3,8 +3,8 @@ import { bounded, requireThat, type Index } from "./catalog";
 const encoder = new TextEncoder();
 const key = (sha: string) => "snapshots/" + sha + ".tar.gz";
 
-// Buck2 reads the snapshot as a single-file archive cell. Fixed header
-// fields and sorted keys give identical catalogs a stable representation.
+// The CLI reads index.json from the snapshot. Fixed header fields keep
+// the archive stable for identical index bytes.
 function tar(index: Index) {
   const body = encoder.encode(JSON.stringify(index));
   const bytes = new Uint8Array(1536 + 512 * Math.ceil(body.length / 512));
