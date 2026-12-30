@@ -8,20 +8,20 @@ stores package bindings, immutable releases and catalog history in a private R2 
 ## Use the registry
 
 Start from a [Buckmod workspace](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#select-a-registry).
-The optional [Rust client](https://github.com/buckmod/buckmod/blob/main/docs/cli.md)
-defaults to this service. For a manually edited manifest, run these commands
-at the project root.
+The [CLI launcher](https://github.com/buckmod/buckmod/blob/main/docs/cli.md#install-the-cli)
+in the C++ starter defaults to this service. After editing the manifest
+by hand, run these commands from the project root.
 
 ```sh
-buckmod sync
+./buckmod sync
 ./buck2 mod check
 ./buck2 mod graph
 ```
 
 Commit `MODULE.bzl` and `.buckconfig.d/modules.lock`.
-The project launcher includes the resolver. Other checkouts can build
+`./buck2` includes the resolver. Other checkouts can build
 directly from the lock. Buck2 downloads package archives on first use.
-`buckmod sync --offline` reuses cached catalog metadata only.
+`./buckmod sync --offline` reuses cached catalog metadata only.
 
 ## Publish a source package
 
@@ -69,7 +69,7 @@ A consumer can give the dependency a different local name.
 module("app", deps = {"wire": "acme/codec@1.0.0"})
 ```
 
-The equivalent interactive edit is `buckmod add acme/codec@1.0.0 --as wire`.
+The equivalent interactive edit is `./buckmod add acme/codec@1.0.0 --as wire`.
 Accepting it resolves and verifies the new graph. Use `wire//:codec` in BUCK files.
 
 Run the package's workflow manually on `main` to withdraw or restore a version.
