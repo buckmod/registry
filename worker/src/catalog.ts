@@ -79,8 +79,7 @@ function alias(name: unknown): name is string {
   return (
     typeof name === "string" &&
     /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name) &&
-    !reserved.has(name) &&
-    !name.startsWith("_bmr_")
+    !reserved.has(name)
   );
 }
 
@@ -109,7 +108,11 @@ export function moduleEntry(pkg: string, entry: Record<string, unknown>, origin:
     );
   }
   for (const name of names) {
-    requireThat(alias(name) && name !== pkg.split("/")[1], 422, "invalid dependency alias");
+    requireThat(
+      alias(name) && name !== pkg.split("/")[1] && name !== pkg.replace("/", "."),
+      422,
+      "invalid dependency alias",
+    );
   }
   return { ...entry, sha256, url: origin + "/modules/" + pkg + "/" + sha256 + ".tar.gz" };
 }

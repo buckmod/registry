@@ -62,7 +62,9 @@ A conflicting member rejects the whole request. Replaying a complete set
 leaves the catalog revision unchanged.
 
 The Worker checks aliases, platform imports, exact dependencies and the reserved
-version ledger. It serializes active records in sorted order into one
+version ledger. The package `org/thing` reserves its self alias `thing` and
+its canonical cell name `org.thing`. The Worker rejects either name as a
+dependency alias. It serializes active records in sorted order into one
 `index.json` TAR member, compresses it and stages the immutable snapshot.
 One [conditional R2 write](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)
 updates `private/state.json` and its discovery metadata. The revision
